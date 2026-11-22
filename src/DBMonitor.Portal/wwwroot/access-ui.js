@@ -1,0 +1,114 @@
+'use strict';
+const AccessUI=(()=>{
+ let data=null,me=null,sessions=[],tab='users',roleId='dba',error='',notice='',loading=false,draft=null,held=false,secret='',activationToken='';
+ let userFilter='',statusFilter='',audit={items:[],total:0,page:1},auditFilter={days:'30',search:'',result:''},preview=null,previewUser='',previewTarget='';
+ const dialog=document.createElement('dialog');dialog.className='access-dialog';dialog.id='accessDialog';document.body.append(dialog);
+ const owns=p=>['access','account'].includes(p),has=p=>hasPermission(p),role=id=>data?.roles.find(r=>r.id===id),user=id=>data?.users.find(u=>u.id===id);
+ const names={active:'启用',pending:'待激活',disabled:'停用',locked:'临时锁定'};
+ const act=(label,action,id='',cls='')=>`<button type="button" class="${cls}" data-access="${action}" data-id="${esc(id)}">${label}</button>`;
+ const opt=(v,label,current)=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(label)}</option>`;
+ const input=(name,label,value='',extra='')=>`<label class="access-field">${label}<input name="${name}" value="${esc(value)}" ${extra}></label>`;
+ const scopeName=b=>b.scope==='all'?'全平台':b.members.map(id=>(b.scope==='environment'?data.environments:data.targets).find(x=>x.id===id)?.name??'已移除范围').join('、');
+ const bindings=u=>(u?.bindings??[]).map(b=>`<span class="access-binding-chip"><strong>${esc(role(b.role)?.name??b.role)}</strong> → ${esc(scopeName(b))}</span>`).join('')||'<span class="small-note">未授权</span>';
+ const tabs=()=>[['users','用户'],['roles','角色'],['scope','权限预览'],['audit','安全审计'],['identity','登录设置']].filter(([key])=>key==='audit'?has('audit.read'):has('access.read'));
+ function clear(){LicenseUI.clear();data=me=preview=draft=null;sessions=[];held=false;secret='';error=notice='';close();}
+ function close(){dialog.close();dialog.innerHTML='';draft=null;secret='';held=false;}
+ dialog.addEventListener('cancel',()=>{if(held){secret='';held=false;}draft=null;});
+ function show(title,body,footer='',form=''){
+  dialog.innerHTML=`${form?`<form id="${form}">`:''}<div class="access-dialog-head"><div><h2>${title}</h2><p>Portal 用户与权限</p></div>${act('×','close','','access-close')}</div><div class="access-dialog-body">${body}<p id="accessFormError" class="access-error" role="alert"></p></div><div class="access-dialog-foot">${footer||act('关闭','close')}</div>${form?'</form>':''}`;
+  dialog.querySelector('.access-close').setAttribute('aria-label','关闭');if(!dialog.open)dialog.showModal();
+ }
+ async function load(page,force=false){
+  if(!owns(page)||loading||dialog.open&&!force)return;loading=true;
+  try{
+   if(page==='account'){[me,sessions]=await Promise.all([api('/api/me'),api('/api/me/sessions'),LicenseUI.load()]);}
+   else{
+    if(!tabs().some(([key])=>key===tab))tab=tabs()[0]?.[0]??'identity';
+    if(has('access.read'))data=await api('/api/access');
+    if(tab==='audit')audit=await api('/api/access/audit?'+new URLSearchParams({from:new Date(Date.now()-Number(auditFilter.days)*86400000).toISOString(),search:auditFilter.search,result:auditFilter.result,page:String(audit.page)}));
+    if(tab==='scope'&&data?.users.length&&data.targets.length){previewUser=data.users.some(u=>u.id===previewUser)?previewUser:data.users[0].id;previewTarget=data.targets.some(t=>t.id===previewTarget)?previewTarget:data.targets[0].id;preview=await api('/api/access/evaluate',{userId:previewUser,targetId:previewTarget});}
+   }
+   error='';if(state.page===page)render(true);
+  }catch(e){error=e.message;if(state.page===page)render(true);}finally{loading=false;}
+ }
+ function view(page){
+  const message=(error?`<div class="access-inline-message error" role="alert">${esc(error)}</div>`:'')+(notice?`<div class="access-inline-message" role="status">${esc(notice)}</div>`:'');
+  if(page==='account')return message+accountView();
+  const nav=`<div class="section-tabs" role="tablist">${tabs().map(([key,label])=>`<button data-access="tab" data-id="${key}" class="${key===tab?'selected':''}" role="tab" aria-selected="${key===tab}">${label}</button>`).join('')}</div>`;
+  if(!data&&tab!=='audit')return message+nav+'<div class="card empty">正在读取用户与权限…</div>';
+  return message+nav+({users:userView,roles:roleView,scope:scopeView,audit:auditView,identity:identityView}[tab])();
+ }
+ function userView(){
+  const q=userFilter.toLowerCase(),items=data.users.filter(u=>(!statusFilter||u.status===statusFilter)&&`${u.username} ${u.name} ${u.email}`.toLowerCase().includes(q));
+  return `<div class="access-stats">${[['用户总数',data.users.length],['已启用',data.users.filter(u=>u.status==='active').length],['待激活',data.users.filter(u=>u.status==='pending').length]].map(([label,n])=>`<div><span>${label}</span><strong>${n}</strong></div>`).join('')}</div>`+card('成员与授权',`<div class="access-toolbar"><input id="accessUserSearch" placeholder="搜索账号、姓名或邮箱" aria-label="搜索用户" value="${esc(userFilter)}"><select id="accessUserStatus" aria-label="账号状态">${opt('','全部状态',statusFilter)}${Object.entries(names).map(([v,n])=>opt(v,n,statusFilter)).join('')}</select><span class="small-note">${items.length} 位成员 · 本地账号</span></div>`+table(['用户','状态','角色 → 适用范围','MFA','最近登录','操作'],items.map(u=>`<tr><td><strong>${esc(u.name)}</strong><span class="subtext">${esc(u.username)}</span><span class="subtext">${esc(u.email)}</span></td><td>${badge(names[u.status],u.status==='active'?'ok':'unknown')}</td><td>${bindings(u)}</td><td>${u.mfa?'已启用':'未启用'}</td><td>${u.lastLogin?esc(date(u.lastLogin)):'尚未登录'}</td><td>${has('access.manage')?`<div class="access-actions">${act('编辑','edit-user',u.id)}${act(u.status==='pending'?'激活链接':'重置密码','activation',u.id)}${act('撤销会话','revoke',u.id)}</div>`:'只读'}</td></tr>`).join('')),has('access.manage')?act('＋ 新建用户','new-user','','primary-button'):'')+`<div class="access-note">每条授权分别选择角色和范围。例如：ERP 的 DBA ＋ 财务的只读用户，不会获得财务库的 SQL 诊断权限。Portal 账号与 Windows Agent 域服务账户独立。</div>`;
+ }
+ function roleView(){const selected=role(roleId)??data.roles[0];roleId=selected.id;return `<div class="access-columns"><section class="card access-role-list">${data.roles.map(r=>`<button data-access="role" data-id="${esc(r.id)}" class="${r.id===roleId?'selected':''}"><strong>${esc(r.name)}</strong><small>${r.builtIn?'内置':'自定义'} · ${r.type==='platform'?'全平台':'按资源范围'}</small></button>`).join('')}</section><section class="card"><div class="card-head"><h2>${esc(selected.name)}</h2>${has('access.manage')?act(selected.builtIn?'复制并编辑':'编辑角色',selected.builtIn?'copy-role':'edit-role',selected.id):''}</div><div class="access-permissions"><div class="access-note">${selected.builtIn?'内置角色固定，可复制为自定义角色。':'自定义角色只包含已勾选权限。'}${selected.type==='platform'?'本角色覆盖全部环境。':'分配给用户时须同时选择环境或实例。'}</div>${data.permissions.map(p=>`<div class="access-permission"><div>${esc(p.name)}${p.sensitive?' <span class="small-note">· 敏感</span>':''}<small>${p.type==='platform'?'平台':'资源'}操作 · ${esc(p.description)}</small></div><span class="${selected.permissions.includes(p.id)?'access-yes':'access-no'}">${selected.permissions.includes(p.id)?'✓ 允许':'— 未授予'}</span></div>`).join('')}</div></section></div>`;}
+ function scopeView(){if(!data.users.length||!data.targets.length)return '<div class="card empty">创建用户并接入实例后可预览权限。</div>';return card('权限预览',`<div class="access-toolbar"><label class="access-field">用户<select id="accessPreviewUser">${data.users.map(u=>opt(u.id,`${u.name} · ${u.username}`,previewUser)).join('')}</select></label><label class="access-field">实例<select id="accessPreviewTarget">${data.targets.map(t=>opt(t.id,`${t.name} · ${data.environments.find(e=>e.id===t.environmentId)?.name??''}`,previewTarget)).join('')}</select></label></div><div class="padded">${bindings(user(previewUser))}</div>`+table(['操作','服务端计算结果','范围'],data.permissions.map(p=>{const result=preview?.results.find(r=>r.permission===p.id);return `<tr><td>${esc(p.name)}</td><td class="${result?.allowed?'access-yes':'access-no'}">${result?result.allowed?'允许':'拒绝':'正在计算'}</td><td>${p.type==='platform'?'全平台操作':'所选实例'}${preview?.user.status!=='active'?' · 账号未启用或已锁定':''}</td></tr>`;}).join('')))+`<div class="access-note">环境授权覆盖以后新增到该环境的实例；指定实例授权只覆盖勾选对象。首版按完整实例划分，暂不提供同实例内单 AG 或数据库级隔离。</div>`;}
+ function auditView(){const actions={login:'登录成功',login_failed:'登录失败',user_created:'创建用户',user_updated:'更新用户与授权',role_updated:'修改角色',activation_issued:'生成激活 / 重置链接',password_activated:'设置密码',password_changed:'修改密码',sessions_revoked:'撤销会话',access_denied:'拒绝访问',alert_context_read:'查看告警诊断',diagnostic_snapshot_read:'查看采样诊断',management_change:'修改监控配置',alert_change:'修改告警配置',mfa_enabled:'启用 MFA',mfa_disabled:'停用 MFA'};return card('安全审计',`<form id="accessAuditFilter" class="access-toolbar"><input name="search" aria-label="搜索审计" placeholder="人员 ID、事件或对象" value="${esc(auditFilter.search)}" maxlength="100"><select name="days" aria-label="时间范围">${opt('30','最近 1 个月',auditFilter.days)}${opt('180','最近 180 天',auditFilter.days)}</select><select name="result" aria-label="结果">${opt('','全部结果',auditFilter.result)}${opt('success','成功',auditFilter.result)}${opt('denied','拒绝',auditFilter.result)}</select><button type="submit">查询</button></form>`+table(['时间','人员','事件 / 对象','结果','摘要'],audit.items.map(a=>`<tr><td>${esc(date(a.time))}</td><td>${esc(user(a.actor)?.name??a.actor)}</td><td>${esc(actions[a.action]??a.action)}<span class="subtext mono">${esc(a.subject)}</span></td><td>${a.result==='success'?'成功':'拒绝'}</td><td>${esc(a.detail)}</td></tr>`).join(''))+`<div class="access-toolbar"><span class="small-note">共 ${audit.total} 条 · 第 ${audit.page} 页 · 保留 180 天</span>${audit.page>1?act('上一页','audit-prev'):''}${audit.page*50<audit.total?act('下一页','audit-next'):''}</div>`);}
+ function identityView(){return `<div class="access-identity-cards"><section class="card"><h2>Portal 本地账号 · 已启用</h2><p>管理员创建用户后，交付一次性激活链接；用户自行设置密码。链接默认 24 小时有效，重发后旧链接失效。</p><p>支持长口令、登录限流、临时锁定、TOTP 多因素认证、恢复码和会话撤销。账号停用及权限修改会撤销旧会话。</p></section><section class="card"><h2>AD / 企业单点登录 · 预留</h2><p>后续可对接 Entra ID、AD FS 或企业身份网关，优先采用 OIDC。企业登录仍使用相同的角色与数据范围授权。</p><p>外部身份接口尚未启用。Agent 连接 SQL Server 的 Windows 域认证继续独立运行。</p></section></div>`;}
+ function accountView(){if(!me)return '<div class="card empty">正在读取账号…</div>';return card('我的账号',`<div class="padded"><h2>${esc(me.user.name)} <span class="small-note">${esc(me.user.username)} · 本地账号</span></h2><p class="small-note">${esc(me.user.email)}</p><div class="access-actions">${act('修改密码','password')}${act(me.user.mfa?'解除 MFA 绑定':'启用多因素认证','mfa')}</div><div class="access-note">${me.user.mfa?'已启用 TOTP 多因素认证。':'尚未启用 MFA，建议管理员绑定身份验证器。'} 修改密码或 MFA 后，需要重新登录。</div></div>`)+LicenseUI.view()+card('当前登录会话',table(['设备','来源 IP','登录时间','到期时间','状态'],sessions.map(s=>`<tr><td>${esc(s.agent)}</td><td>${esc(s.ip)}</td><td>${esc(date(s.createdAt))}</td><td>${esc(date(s.expiresAt))}</td><td>${s.current?'当前会话':'其他设备'}</td></tr>`).join('')),act('退出其他设备','revoke-others'));}
+ function userForm(id){const u=user(id);draft={kind:'user',id:u?.id??null,version:u?.version??0,username:u?.username,bindings:structuredClone(u?.bindings??[{role:'reader',scope:'environment',members:[]}])};const status=u?.status==='locked'?'active':u?.status??'pending';
+  show(u?'编辑用户与授权':'新建用户',`<div class="access-grid">${input('username','登录账号',u?.username??'','required pattern="[a-zA-Z0-9._-]{3,64}" maxlength="64" autocomplete="off" '+(u?'readonly':''))}${input('name','姓名',u?.name??'','required maxlength="60"')}${input('email','邮箱（可选）',u?.email??'','type="email" maxlength="254"')}<label class="access-field">状态<select name="status">${(u?(!u.activated?['pending','disabled']:['active','disabled']):['pending']).map(s=>opt(s,names[s],status)).join('')}</select><small>${u?.status==='locked'?'保存启用状态可解除临时锁定。':'待激活用户需先通过链接设置密码。'}</small></label></div><div class="access-section-head"><h3>角色与适用范围</h3>${act('＋ 添加授权','add-binding')}</div><div id="accessBindings">${bindingEditor()}</div><div class="access-note">保存修改会撤销该用户的现有会话。新建用户后生成一次性激活链接，由本人设置密码。</div>`,`${act('取消','close')}<button type="submit" class="primary-button">${u?'保存':'创建并生成激活链接'}</button>`,'accessUserForm');
+ }
+ function bindingEditor(){return draft.bindings.map((b,index)=>`<div class="access-bind-row" data-bind-index="${index}"><div class="access-bind-main"><label class="access-field">角色<select data-bind-field="role">${data.roles.map(r=>opt(r.id,r.name,b.role)).join('')}</select></label><label class="access-field">范围<select data-bind-field="scope" ${role(b.role).type==='platform'?'disabled':''}>${opt('environment','指定环境',b.scope)}${opt('target','指定实例',b.scope)}${opt('all','全平台',b.scope)}</select></label>${act('移除','remove-binding',String(index))}</div>${b.scope==='all'?'<div class="access-note">全平台：包括现有及未来新增的环境和实例。</div>':`<div class="access-members">${(b.scope==='environment'?data.environments:data.targets).map(t=>`<label><input type="checkbox" value="${esc(t.id)}" data-bind-field="member" ${b.members.includes(t.id)?'checked':''}>${esc(t.name)}${t.enabled===false?'（已停用）':''}</label>`).join('')||'<span class="small-note">暂无可授权对象，请先在接入配置添加实例。</span>'}</div>`}</div>`).join('')||'<div class="access-note">尚未分配角色，该用户没有任何监控或管理权限。</div>';}
+ function roleForm(id,copy){const r=role(id);draft={kind:'role',id:copy?null:r.id,type:r.type,version:copy?0:r.version};show(copy?'复制为自定义角色':'编辑角色',input('name','角色名称',copy?r.name+'（副本）':r.name,'required maxlength="40"')+`<div class="access-note">${r.type==='platform'?'平台角色覆盖全部环境；用户管理权限可进一步授予全平台权限。':'资源角色只能组合监控与告警等资源操作。'} 选择操作时会补充必要的查看权限。</div><div class="access-grid">${data.permissions.filter(p=>r.type==='platform'||p.type==='resource').map(p=>`<div class="access-permission"><label><input name="permission" type="checkbox" value="${p.id}" ${r.permissions.includes(p.id)?'checked':''}><span>${esc(p.name)}<small>${p.type==='platform'?'平台':'资源'}操作${p.sensitive?' · 敏感':''}</small></span></label></div>`).join('')}</div>`,`${act('取消','close')}<button type="submit" class="primary-button">保存角色</button>`,'accessRoleForm');}
+ function credentialForm(kind){draft={kind};const changing=kind==='password',disable=kind==='mfa-disable';show(changing?'修改密码':disable?'解除 MFA 绑定':'启用多因素认证',`<div class="access-grid">${input('current','当前密码','','type="password" required maxlength="256" autocomplete="current-password"')}${changing?input('password','新密码','','type="password" required minlength="12" maxlength="128" autocomplete="new-password"')+input('confirm','确认新密码','','type="password" required minlength="12" maxlength="128" autocomplete="new-password"'):''}${me.user.mfa?input('code','动态验证码 / 恢复码','','required maxlength="128" autocomplete="one-time-code"'):''}</div><div class="access-note">${changing?'密码支持 12–128 个字符；保存后退出所有会话。':disable?'解除后恢复码也会失效，并退出所有会话。':'在身份验证器中手动添加账户，再输入动态验证码完成绑定。'}</div>`,`${act('取消','close')}<button type="submit" class="primary-button">${changing?'更新密码':disable?'解除绑定':'继续绑定'}</button>`,'accessCredentialForm');}
+ function showSecret(title,value,description,kind='activation'){held=true;secret=value;draft={kind};show(title,`<div class="access-note">${description}</div><pre class="access-secret">${esc(value)}</pre>`,`${act('复制','copy-secret')}${act(kind==='recovery'?'已保存，重新登录':'已保存，关闭',kind==='recovery'?'relogin':'close')}`);}
+ function activation(id){const u=user(id);draft={kind:'activation',id};show(u.status==='pending'?'生成激活链接':'重置用户密码',`<p>账号：<strong>${esc(u.username)}</strong></p><div class="access-note">生成后旧链接和该用户的现有会话立即失效。链接有效期 24 小时，仅可使用一次，请通过可信渠道交给本人。</div>`,`${act('取消','close')}${act('生成一次性链接','issue-activation',id,'primary-button')}`);}
+ async function issueActivation(id){const result=await api(`/api/access/users/${encodeURIComponent(id)}/activation`,{});showSecret('一次性激活 / 重置链接',`${location.origin}/#activate=${result.token}`,`链接仅本次显示，过期时间：${date(result.expiresAt)}。管理员无法查看用户设置的密码。`);}
+ async function saved(message){notice=message;close();await getSession();await load(state.page,true);}
+ document.addEventListener('click',async event=>{const el=event.target.closest('[data-access]');if(!el)return;const action=el.dataset.access,id=el.dataset.id;try{
+  switch(action){
+   case 'close':close();break;
+   case 'tab':tab=id;notice='';render(true);await load('access',true);break;
+   case 'role':roleId=id;render(true);break;
+   case 'new-user':userForm();break;case 'edit-user':userForm(id);break;
+   case 'copy-role':roleForm(id,true);break;case 'edit-role':roleForm(id,false);break;
+   case 'add-binding':draft.bindings.push({role:'reader',scope:'environment',members:[]});$('accessBindings').innerHTML=bindingEditor();break;
+   case 'remove-binding':draft.bindings.splice(Number(id),1);$('accessBindings').innerHTML=bindingEditor();break;
+   case 'activation':activation(id);break;case 'issue-activation':el.disabled=true;await issueActivation(id);break;
+   case 'copy-secret':await navigator.clipboard.writeText(secret);el.textContent='已复制';break;
+   case 'revoke':show('撤销用户会话',`<p>将使 ${esc(user(id).username)} 的所有设备退出 Portal，用户需要重新登录。</p>`,`${act('取消','close')}${act('撤销全部会话','confirm-revoke',id,'primary-button')}`);break;
+   case 'confirm-revoke':await api(`/api/access/users/${encodeURIComponent(id)}/revoke-sessions`,{});await saved('该用户的全部会话已撤销。');break;
+   case 'revoke-others':await api('/api/me/revoke-sessions',{});await saved('已退出其他设备。');break;
+   case 'password':credentialForm('password');break;case 'mfa':credentialForm(me.user.mfa?'mfa-disable':'mfa-setup');break;
+   case 'relogin':close();await getSession();break;
+   case 'audit-prev':audit.page--;await load('access',true);break;case 'audit-next':audit.page++;await load('access',true);break;
+  }
+ }catch(e){if(dialog.open)$('accessFormError').textContent=e.message;else{error=e.message;render(true);}}finally{if(el.isConnected)el.disabled=false;}});
+ document.addEventListener('change',async event=>{const el=event.target;
+  if(el.dataset.bindField){const b=draft.bindings[Number(el.closest('[data-bind-index]').dataset.bindIndex)],field=el.dataset.bindField;
+   if(field==='role'){b.role=el.value;if(role(b.role).type==='platform'){b.scope='all';b.members=[];}}
+   if(field==='scope'){b.scope=el.value;b.members=[];}
+   if(field==='member')b.members=[...el.closest('[data-bind-index]').querySelectorAll('[data-bind-field=member]:checked')].map(x=>x.value);
+   if(field!=='member')$('accessBindings').innerHTML=bindingEditor();
+  }
+  if(el.name==='permission'){const fields=[...el.form.querySelectorAll('[name=permission]')];if(el.checked)(data.dependencies[el.value]??[]).forEach(id=>{const f=fields.find(x=>x.value===id);if(f)f.checked=true;});else fields.filter(f=>(data.dependencies[f.value]??[]).includes(el.value)).forEach(f=>f.checked=false);}
+  if(el.id==='accessUserStatus'){statusFilter=el.value;render(true);}
+  if(el.id==='accessPreviewUser'||el.id==='accessPreviewTarget'){if(el.id==='accessPreviewUser')previewUser=el.value;else previewTarget=el.value;preview=null;await load('access',true);}
+ });
+ document.addEventListener('input',event=>{if(event.target.id==='accessUserSearch'){const at=event.target.selectionStart;userFilter=event.target.value;render(true);$('accessUserSearch').focus();$('accessUserSearch').setSelectionRange(at,at);}});
+ document.addEventListener('submit',async event=>{
+  const form=event.target;if(!['accessUserForm','accessRoleForm','accessAuditFilter','accessCredentialForm','accessMfaConfirm'].includes(form.id))return;event.preventDefault();const submit=form.querySelector('[type=submit]');if(submit)submit.disabled=true;const values=new FormData(form),s=n=>String(values.get(n)??'');
+  try{
+   if(form.id==='accessUserForm'){
+    if(draft.bindings.some(b=>b.scope!=='all'&&!b.members.length))throw new Error('请为每条授权选择至少一个环境或实例。');
+    const result=await api('/api/access/users',{id:draft.id,version:draft.version,username:s('username'),name:s('name'),email:s('email'),status:s('status'),bindings:draft.bindings});
+    if(result.created){data=await api('/api/access');await issueActivation(result.id);render(true);}else await saved('用户信息和授权已保存，旧会话已撤销。');
+   }
+   if(form.id==='accessRoleForm'){const r=await api('/api/access/roles',{id:draft.id,version:draft.version,name:s('name'),type:draft.type,permissions:values.getAll('permission')});roleId=r.id;await saved('角色已保存，使用此角色的旧会话已撤销。');}
+   if(form.id==='accessAuditFilter'){auditFilter={days:s('days'),search:s('search'),result:s('result')};audit.page=1;await load('access',true);}
+   if(form.id==='accessCredentialForm'){
+    if(draft.kind==='password'){if(s('password')!==s('confirm'))throw new Error('两次新密码不一致。');await api('/api/me/password',{password:s('password'),currentPassword:s('current'),code:s('code')});close();await getSession();$('loginError').textContent='密码已更新，请重新登录。';}
+    else if(draft.kind==='mfa-disable'){await api('/api/me/mfa/disable',{password:s('current'),code:s('code')});close();await getSession();$('loginError').textContent='MFA 已解除，请重新登录。';}
+    else{const result=await api('/api/me/mfa/setup',{password:s('current')});held=true;secret=result.secret;draft={kind:'mfa-confirm'};show('绑定身份验证器',`<div class="access-note">在 Microsoft / Google Authenticator 等验证器中手动添加账户，输入下面的密钥（每 30 秒更新，6 位验证码）。10 分钟内完成验证。</div><pre class="access-secret">${esc(result.secret)}</pre>${act('复制密钥','copy-secret')}${input('code','验证器当前验证码','','required pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code"')}`,`${act('取消','close')}<button class="primary-button" type="submit">验证并启用</button>`,'accessMfaConfirm');}
+   }
+   if(form.id==='accessMfaConfirm'){const result=await api('/api/me/mfa/confirm',{password:'',code:s('code')});showSecret('请保存一次性恢复码',result.recoveryCodes.join('\n'),'恢复码仅显示一次。每个只能使用一次，请离线妥善保存；旧登录会话已撤销。','recovery');}
+  }catch(e){if(dialog.open)$('accessFormError').textContent=e.message;else{error=e.message;render(true);}}finally{if(submit?.isConnected)submit.disabled=false;}
+ });
+ function startActivation(){const match=location.hash.match(/^#activate=([A-Fa-f0-9]{64})$/);if(!match)return false;activationToken=match[1];history.replaceState(null,'',location.pathname+location.search);$('loginView').classList.add('hidden');$('appView').classList.add('hidden');$('activateView').classList.remove('hidden');return true;}
+ document.addEventListener('submit',async event=>{if(event.target.id!=='activateForm')return;event.preventDefault();const form=event.target,button=form.querySelector('button[type=submit]');button.disabled=true;try{
+  if(form.elements.password.value!==form.elements.confirm.value)throw new Error('两次密码不一致。');await api('/api/activate',{token:activationToken,password:form.elements.password.value});activationToken='';form.reset();if(state.userId)await api('/api/logout',{});$('activateView').classList.add('hidden');showLogin();await getSession();$('loginError').textContent='密码已设置，请使用自己的账号登录。';
+ }catch(e){$('activateError').textContent=e.message;}finally{button.disabled=false;}});
+ return {owns,load,render:view,clear,dirty:()=>dialog.open,hold:()=>held||LicenseUI.hold(),startActivation,activating:()=>!!activationToken};
+})();

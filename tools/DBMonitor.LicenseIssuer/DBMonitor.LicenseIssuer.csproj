@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><OutputType>WinExe</OutputType><UseWindowsForms>true</UseWindowsForms><AssemblyName>DBMonitor.LicenseIssuer</AssemblyName><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode><Version>1.1.1</Version></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/DBMonitor.Licensing/DBMonitor.Licensing.csproj"/></ItemGroup>
+</Project>

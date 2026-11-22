@@ -1,0 +1,18 @@
+{
+  "version": "1.2.3",
+  "status": "released",
+  "dataMigration": false,
+  "migrationNotes": "Media and documentation assembly only. No new schema relative to Portal 1.2.2. Upgrades from older components include their existing migrations: backup tables/rules from 1.2.0 and mail tables/versioned settings from 1.2.1. Existing Portal 1.2.2 / Receiver 1.1.5 / Agent 1.2.0 installations need no binary upgrade.",
+  "rollbackNotes": "To Portal 1.2.1: restore application only. To 1.2.0 or earlier: restore the matching pre-upgrade alerts.db and Data Protection keys as described in the manual. Preserve configuration, device and license identity. Standard installers and custom bind-mounted layouts require their own path mapping.",
+  "knownIssues": [
+    "SQL Server 2022 on Windows is verified; SQL Server 2019 remains a compatibility target requiring site acceptance. Oracle/MySQL adapters, inspection reports and AD/SSO are not delivered.",
+    "Global M365 SMTP OAuth only; China cloud uses Graph. Real-provider tenant permissions and final delivery require customer acceptance.",
+    "Backup policy is per instance; duplicate AG policies may create separate alerts. Coverage depends on every relevant physical replica and msdb retention. Successful backup records do not prove restore capability.",
+    "Automatic XEL discovery is not tied to drive C but the current Agent expects the system_health file-name prefix. SQL permissions, file retention and event truncation can limit diagnostic evidence."
+  ],
+  "resolvedIssues": [
+    "Provides complete Server and Agent installation media combining frozen Portal 1.2.2, Receiver 1.1.5 and Agent 1.2.0.",
+    "Replaces the need to combine old manuals and patch addenda with integrated deployment/upgrade/rollback and user manuals, including backup and multi-provider mail configuration.",
+    "Documents mail name versus enabled status, explicit activation, code versus token enrollment, physical AG endpoints, retained-data uninstall, and version-specific rollback requirements."
+  ]
+}

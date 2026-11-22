@@ -1,0 +1,13 @@
+{
+  "version": "1.2.0-rc.1",
+  "status": "development",
+  "knownIssues": [
+    "Incremental system_health reading expects the default system_health XEL file name prefix; custom directories are discovered dynamically.",
+    "Backup monitoring requires explicit read access to msdb on each physical SQL instance. Job recommendation is heuristic and requires administrator selection. Backup history does not prove file availability or recoverability.",
+    "Backup plans are instance-scoped; enabling the same AG plan on multiple instances can create per-instance alerts. SQL Agent history is bounded and cannot recover rows purged before collection.",
+    "Rollback to Portal 1.1.8 requires restoring the pre-upgrade alerts database because that version expects 17 rules, not the eight newly added backup rules."
+  ],
+  "resolvedIssues": [
+    "Adds database backup age, SQL Server Agent job status, progress and persistent job outcome monitoring."
+  ]
+}

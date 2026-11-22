@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 2,
+  "purpose": "multi-engine-design-example-not-runtime-config",
+  "inventoryNote": "One placeholder per engine; register every actual replica or instance separately.",
+  "ingestion": {
+    "url": "https://monitor.example.local/api/v1/ingest/batches",
+    "validateServerCertificate": true,
+    "batchMaxBytes": 1048576,
+    "batchMaxSamples": 1000,
+    "spoolMaxMiB": 512,
+    "spoolMaxAgeHours": 24
+  },
+  "collectors": [
+    {"id": "win-domain-01", "os": "windows", "adapterIds": ["sqlserver"], "clientIdentityRef": "certstore:LocalMachine/My/REPLACE_THUMBPRINT", "serviceIdentity": "gMSA-or-dedicated-domain-account"},
+    {"id": "linux-core-01", "os": "linux", "adapterIds": ["oracle", "mysql"], "clientIdentityRef": "protected-file:/run/secrets/collector-mtls", "serviceIdentity": "unprivileged-dedicated-service-user"}
+  ],
+  "adapters": [
+    {"id": "sqlserver", "status": "planned", "versionPolicy": "discover-then-select-validated-query-set", "capabilities": ["performance", "always_on", "blocking", "query_digest"]},
+    {"id": "oracle", "status": "planned", "versionPolicy": "discover-then-select-validated-query-set", "capabilities": ["realtime_performance", "tablespaces", "data_guard", "rac", "query_digest"], "licensedDiagnostics": "disabled-until-entitlement-verified"},
+    {"id": "mysql", "status": "planned", "versionPolicy": "discover-then-select-validated-query-set", "capabilities": ["performance", "innodb", "classic_replication", "query_digest"], "groupReplication": "future-extension"}
+  ],
+  "targets": [
+    {
+      "id": "REPLACE_SQL_TARGET_UUID", "engine": "sqlserver", "adapterId": "sqlserver", "collectorId": "win-domain-01",
+      "connection": {"host": "sql01.example.local", "port": 1433, "database": "master", "authentication": {"mode": "WindowsIntegrated", "identitySource": "WindowsServiceIdentity"}, "tls": {"enabled": true, "verifyIdentity": true}},
+      "features": {"queryStore": "only-if-already-enabled-and-authorized", "backupAndJobs": "requires-separate-msdb-permission"}
+    },
+    {
+      "id": "REPLACE_ORACLE_TARGET_UUID", "engine": "oracle", "adapterId": "oracle", "collectorId": "linux-core-01",
+      "connection": {"host": "ora01.example.local", "port": 1522, "protocol": "TCPS", "serviceName": "crm_pdb.example.local", "credentialRef": "secrets/oracle-monitor", "walletRef": "secrets/oracle-wallet", "tls": {"verifyIdentity": true}},
+      "scope": {"containerMode": "explicit-authorized-containers", "containers": ["REPLACE_PDB_NAME"]},
+      "features": {"awr": false, "ash": false, "addm": false, "sqlTuning": false, "realTimeSqlMonitoring": false}
+    },
+    {
+      "id": "REPLACE_MYSQL_TARGET_UUID", "engine": "mysql", "adapterId": "mysql", "collectorId": "linux-core-01",
+      "connection": {"host": "mysql01.example.local", "port": 3306, "credentialRef": "secrets/mysql-monitor", "tls": {"enabled": true, "verifyIdentity": true}},
+      "scope": {"schemas": ["REPLACE_SCHEMA_NAME"], "replicationChannels": "discover-authorized-channels"},
+      "features": {"performanceSchema": "read-existing-enabled-consumers", "changeInstruments": false, "enableSlowQueryLog": false}
+    }
+  ],
+  "listenerProbes": [
+    {"id": "REPLACE_SQL_LISTENER_UUID", "engine": "sqlserver", "collectorId": "win-domain-01", "host": "ag-listener.example.local", "port": 1433, "database": "REPLACE_WITH_AG_DATABASE", "multiSubnetFailover": true, "applicationIntent": "ReadWrite", "authenticationMode": "WindowsIntegrated", "tls": {"enabled": true, "verifyIdentity": true}}
+  ],
+  "intervalSeconds": {"heartbeat": 15, "availability": 15, "blocking": 15, "performance": 60, "queryTop": 60, "inventory": 300, "backupAndJobs": 300},
+  "limits": {"connectTimeoutSeconds": 5, "queryTimeoutSeconds": 10, "maxConcurrentTargets": 2, "maxConcurrentQueriesPerTarget": 1, "topQueries": 20, "jitterPercent": 10},
+  "features": {"collectSqlText": false, "collectPlans": false, "hostMetrics": false, "clusterOsMetrics": false},
+  "retention": {"rawPerformanceDays": 7, "topologyEventDays": 30, "fiveMinuteRollupDays": 90, "hourlyRollupDays": 365}
+}

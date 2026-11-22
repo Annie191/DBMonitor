@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <DBMonitorReleaseVersion>1.2.3</DBMonitorReleaseVersion>
+    <DBMonitorUpgradeFrom>1.1.0;1.1.1;1.1.2;1.1.3;1.1.4;1.1.5;1.1.6;1.1.7;1.1.8;1.2.0;1.2.1;1.2.2</DBMonitorUpgradeFrom>
+    <DBMonitorGuideFile>docs/install-deploy-1.2.3.md</DBMonitorGuideFile>
+    <DBMonitorGuideName>安装部署与升级手册.md</DBMonitorGuideName>
+    <DBMonitorReleaseNotesFile>release/notes/1.2.3.json</DBMonitorReleaseNotesFile>
+    <DBMonitorReleaseDate>2026-11-11</DBMonitorReleaseDate>
+    <DBMonitorPortalVersion>1.2.2</DBMonitorPortalVersion>
+    <DBMonitorReceiverVersion>1.1.5</DBMonitorReceiverVersion>
+    <DBMonitorAgentVersion>1.2.0</DBMonitorAgentVersion>
+    <Version>$(DBMonitorReleaseVersion)</Version>
+    <Version Condition="'$(MSBuildProjectName)' == 'DBMonitor.Portal'">$(DBMonitorPortalVersion)</Version>
+    <Version Condition="'$(MSBuildProjectName)' == 'DBMonitor.Receiver'">$(DBMonitorReceiverVersion)</Version>
+    <Version Condition="'$(MSBuildProjectName)' == 'DBMonitor.Agent'">$(DBMonitorAgentVersion)</Version>
+  </PropertyGroup>
+</Project>

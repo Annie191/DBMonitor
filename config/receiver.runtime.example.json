@@ -1,0 +1,5 @@
+{
+  "databasePath": "/var/lib/dbmonitor-pilot/monitor.db",
+  "readTokenFile": "/etc/dbmonitor-pilot/read.token",
+  "collectors": [{"id": "windows-example-ag-01", "tokenFile": "/etc/dbmonitor-pilot/collector.token", "targetIds": ["REPLACE_NODE_ID", "example-ag-listener"]}]
+}

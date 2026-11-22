@@ -1,0 +1,18 @@
+{
+  "version": "1.2.1",
+  "status": "released",
+  "dataMigration": true,
+  "migrationNotes": "Portal creates channel_material and notification_probes tables in alerts.db; existing channel JSON, encrypted secrets and queued message version 0 are retained without rewriting. New profiles and edits use versioned configuration and message snapshots.",
+  "rollbackNotes": "Stop Portal and restore both its previous application and the matching pre-upgrade alerts.db (including consistent WAL state) with Data Protection keys. Archive post-upgrade state first. Do not run older mail code against newly configured Graph/OAuth profiles.",
+  "providerValidation": "Local simulated Graph/OAuth and loopback TLS SMTP validated. Real Microsoft 365, Exchange and NetEase tenants require customer credentials and acceptance tests; no external mail sent during development or deployment.",
+  "knownIssues": [
+    "SMTP OAuth currently supports global Microsoft 365 only; China cloud uses Graph. Connector permission and tenant policy must be configured by the customer's mail administrator.",
+    "SMTP/Graph acceptance does not prove final delivery. Connection-only diagnosis does not validate sender permissions. Ambiguous post-submit failures are not automatically resent.",
+    "Complex fallback routing, digest aggregation, delivery tracking and certificate-store/HSM integration remain future work. Matching enabled mail profiles send independently.",
+    "Incremental system_health reading retains the existing default XEL filename-prefix assumption; backup monitoring retains the 1.2.0 permissions and per-instance policy requirements."
+  ],
+  "resolvedIssues": [
+    "Adds named SMTP, Microsoft Graph and SMTP OAuth email profiles with encrypted application credentials, private CA trust, connection diagnosis, scope filtering and bounded retries.",
+    "Configuration edits invalidate queued messages using old recipients or credentials; denied diagnostic requests no longer consume the administrator's test rate budget."
+  ]
+}

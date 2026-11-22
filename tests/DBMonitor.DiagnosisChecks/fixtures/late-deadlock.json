@@ -1,0 +1,595 @@
+[
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:47:00+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 0
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": []
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:47:15+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 1
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process1",
+            "session_id": 51,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 1",
+            "is_victim": true
+          },
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process2",
+            "session_id": 52,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 2",
+            "is_victim": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:47:30+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 1
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process1",
+            "session_id": 51,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 1",
+            "is_victim": true
+          },
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process2",
+            "session_id": 52,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 2",
+            "is_victim": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:47:45+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 1
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process1",
+            "session_id": 51,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 1",
+            "is_victim": true
+          },
+          {
+            "event_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_time": "2026-01-01T06:47:08+00:00",
+            "process_id": "process2",
+            "session_id": 52,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 2",
+            "is_victim": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:48:00+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 1
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": []
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:48:15+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 1
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": []
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:48:30+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 2
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": []
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:48:45+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 2
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "event_id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "event_time": "2026-01-01T06:48:24+00:00",
+            "process_id": "process1",
+            "session_id": 51,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 1",
+            "is_victim": true
+          },
+          {
+            "event_id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "event_time": "2026-01-01T06:48:24+00:00",
+            "process_id": "process2",
+            "session_id": 52,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 2",
+            "is_victim": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "synthetic-node",
+    "endpoint": "sql.example.invalid:1433",
+    "kind": "instance",
+    "connected": true,
+    "observedAt": "2026-01-01T06:49:00+00:00",
+    "connectMilliseconds": 1,
+    "errorNumber": null,
+    "sourceCollectorId": "collector",
+    "queries": [
+      {
+        "name": "identity",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "server_name": "SYNTHETIC-SQL",
+            "physical_host": "SYNTHETIC-SQL"
+          }
+        ]
+      },
+      {
+        "name": "instances",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "sqlserver_start_time": "2026-01-01T00:00:00"
+          }
+        ]
+      },
+      {
+        "name": "performance_counters",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "counter_name": "Number of Deadlocks/sec",
+            "instance_name": "_Total",
+            "cntr_type": 272696576,
+            "cntr_value": 2
+          }
+        ]
+      },
+      {
+        "name": "deadlock_reports",
+        "status": "ok",
+        "errorNumber": null,
+        "rows": [
+          {
+            "event_id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "event_time": "2026-01-01T06:48:24+00:00",
+            "process_id": "process1",
+            "session_id": 51,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 1",
+            "is_victim": true
+          },
+          {
+            "event_id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "event_time": "2026-01-01T06:48:24+00:00",
+            "process_id": "process2",
+            "session_id": 52,
+            "login_name": "EXAMPLE\\synthetic-monitor",
+            "host_name": "SYNTHETIC-CLIENT",
+            "program_name": "SyntheticRegression",
+            "database_name": "SyntheticDb",
+            "sql_text": "UPDATE dbo.SyntheticLock SET Value = Value + 1 WHERE Id = 2",
+            "is_victim": false
+          }
+        ]
+      }
+    ]
+  }
+]

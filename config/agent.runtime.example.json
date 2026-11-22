@@ -1,0 +1,13 @@
+{
+  "collectorId": "windows-example-ag-01",
+  "receiverUrl": "https://REPLACE_RECEIVER_HOST:10081",
+  "tokenFile": "C:\\ProgramData\\DBMonitor\\Agent\\collector.token",
+  "receiverCertificateSha256": null,
+  "dataDirectory": "C:\\ProgramData\\DBMonitor\\Agent\\data",
+  "intervalSeconds": 60,
+  "maxSpoolMiB": 64,
+  "targets": [
+    {"id": "REPLACE_NODE_ID", "host": "REPLACE_WINDOWS_NODE_FQDN", "port": 1433, "database": "master", "kind": "instance", "trustServerCertificate": false},
+    {"id": "example-ag-listener", "host": "AG-LISTENER.example.invalid", "port": 1433, "database": "master", "kind": "listener", "trustServerCertificate": false}
+  ]
+}

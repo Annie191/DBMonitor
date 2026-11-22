@@ -1,0 +1,10 @@
+{
+  "version": "1.1.8",
+  "knownIssues": [
+    "Agent 1.1.5 incremental system_health reading expects the default system_health XEL file name prefix; custom directories are discovered dynamically."
+  ],
+  "resolvedIssues": [
+    "History queries no longer retain up to 9000 complete snapshots in memory.",
+    "Background alert replay no longer retains 300 complete batches or payloads alongside history queries."
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "collectorId": "pending-installation",
+  "receiverUrl": "https://monitor.example:10081",
+  "tokenFile": "C:\\ProgramData\\DBMonitor\\Agent\\collector.token",
+  "receiverCertificateSha256": null,
+  "dataDirectory": "C:\\ProgramData\\DBMonitor\\Agent\\data",
+  "managedConfiguration": true,
+  "intervalSeconds": 60,
+  "maxSpoolMiB": 64,
+  "targets": []
+}

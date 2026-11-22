@@ -1,0 +1,16 @@
+{
+  "version": "1.2.2",
+  "status": "released",
+  "dataMigration": true,
+  "migrationNotes": "No data changes compared with Portal 1.2.1. This cumulative patch is based on full 1.2.0 and includes the 1.2.1 mail tables when upgrading directly from 1.2.0.",
+  "rollbackNotes": "Rollback from 1.2.2 to 1.2.1 only requires restoring the previous Portal application. Rollback to 1.2.0 requires the matching pre-mail-upgrade alerts.db and Data Protection keys.",
+  "knownIssues": [
+    "Global Microsoft 365 SMTP OAuth only; China cloud uses Graph. Real-provider credentials, tenant permissions and final delivery still require customer acceptance.",
+    "Mail acceptance does not prove delivery; ambiguous sends are not automatically resent. Complex fallback and digest aggregation remain future work.",
+    "Existing system_health file-prefix and per-instance backup permission/policy requirements remain unchanged."
+  ],
+  "resolvedIssues": [
+    "Groups the mail configuration into four compact sections, normalizes control height and uses responsive columns.",
+    "Places credential clearing beside the credential, collapses optional connection/scope/SMS settings and preserves drafts and disclosure states."
+  ]
+}

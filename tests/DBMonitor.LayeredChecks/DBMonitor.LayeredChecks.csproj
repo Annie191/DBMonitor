@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../../src/DBMonitor.Agent/DBMonitor.Agent.csproj" /><ProjectReference Include="../../src/DBMonitor.Portal/DBMonitor.Portal.csproj" /></ItemGroup></Project>

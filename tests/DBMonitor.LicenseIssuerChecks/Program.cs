@@ -1,0 +1,41 @@
+using System.Security.Cryptography;
+using DBMonitor.Licensing;
+using DBMonitor.LicenseIssuer;
+
+var root = Path.GetFullPath(Path.Combine(".local", "issuer-checks", Guid.NewGuid().ToString("N")));
+Directory.CreateDirectory(root);
+int checks = 0;
+void Check(string name, bool ok) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); checks++; }
+IssuerFileException Error(Action action) { try { action(); } catch (IssuerFileException e) { return e; } throw new Exception("Expected a file error"); }
+var missing = new IssuerKeyStore(Path.Combine(root, "missing-key-directory"));
+var keyError = Error(() => missing.Load());
+Check("missing signing key names the exact path and restore action", keyError.Operation == "read_signing_key" && keyError.Message.Contains("恢复签发密钥") && keyError.FilePath.Contains("issuer.key.dpapi"));
+Check("missing key never initializes a replacement", !Directory.Exists(missing.DirectoryPath));
+var store = new IssuerKeyStore(Path.Combine(root, "test-issuer")); store.Create();
+var publicKey = store.Public();
+var initialKeyHash = SHA256.HashData(File.ReadAllBytes(Path.Combine(store.DirectoryPath, "issuer.key.dpapi")));
+var installation = new LicenseStore(Path.Combine(root, "deployment", "control.db")); installation.Initialize();
+var request = installation.Request();
+LicenseClaims Issue(string output) => store.Issue(request, "测试客户", "subscription", DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddYears(1), null, 2, output);
+var missingOutput = Path.Combine(root, "unavailable-folder", "customer.lic");
+var pathError = Error(() => Issue(missingOutput));
+Check("invalid output directory is identified before signing", pathError.Operation == "check_output_directory" && pathError.Message.Contains(Path.GetDirectoryName(missingOutput)!));
+Check("failed path check does not advance ledger or create output", !File.Exists(Path.Combine(store.DirectoryPath, "issued-sequences.json")) && !File.Exists(missingOutput));
+Check("folder used as filename is rejected clearly", Error(() => Issue(store.DirectoryPath)).Operation == "check_output_file");
+var outputDir = Path.Combine(root, "中文 客户 授权"); Directory.CreateDirectory(outputDir);
+var output = Path.Combine(outputDir, "客户 授权.lic"); var claims = Issue(output);
+var verified = LicenseFormat.Verify(File.ReadAllText(output), new Dictionary<string,string> { [publicKey.KeyId] = publicKey.PublicKeyPem });
+Check("Chinese and space paths produce a verifiable license", verified == claims && claims.LicenseSequence == 1);
+var original = File.ReadAllBytes(output); Error(() => Issue(output));
+Check("existing license is preserved without overwrite", original.SequenceEqual(File.ReadAllBytes(output)));
+var ledgerBlock = Path.Combine(store.DirectoryPath, "issued-sequences.json.tmp"); Directory.CreateDirectory(ledgerBlock);
+var failedOutput = Path.Combine(outputDir, "ledger-failure.lic"); var ledgerError = Error(() => Issue(failedOutput));
+Check("ledger failure names its own location", ledgerError.Operation == "write_ledger" && ledgerError.FilePath.EndsWith("issued-sequences.json"));
+Check("ledger failure publishes no partial license", !File.Exists(failedOutput) && Directory.GetFiles(outputDir, ".dbmonitor-*.tmp").Length == 0);
+Directory.Delete(ledgerBlock);
+Check("valid retry succeeds without changing signing identity", Issue(Path.Combine(outputDir, "retry.lic")).LicenseSequence == 2 && initialKeyHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(Path.Combine(store.DirectoryPath, "issuer.key.dpapi")))));
+var log = IssuerFiles.LogError(store.DirectoryPath, "test", new IssuerFileException("write_license", output, "PRIVATE-SENTINEL-MESSAGE", new IOException("PASSWORD-SENTINEL")));
+var recorded = File.ReadAllText(log!);
+Check("diagnostics identify operation without recording secret messages", recorded.Contains("write_license") && recorded.Contains("IOException") && !recorded.Contains("SENTINEL"));
+Check("file picker initial directory exists", Directory.Exists(IssuerFiles.InitialDirectory()));
+Console.WriteLine($"{checks} issuer checks passed; isolated test fixture: {root}");
