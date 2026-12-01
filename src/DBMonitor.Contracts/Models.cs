@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace DBMonitor.Contracts;
 
 public sealed record QueryResult(string Name, string Status, int? ErrorNumber, IReadOnlyList<Dictionary<string, object?>> Rows, DateTimeOffset? ObservedAt=null);
-public sealed record TargetSnapshot(string Id, string Endpoint, string Kind, bool Connected, DateTimeOffset ObservedAt, double ConnectMilliseconds, int? ErrorNumber, IReadOnlyList<QueryResult> Queries,string? SourceCollectorId=null, SamplingIntervals? Sampling=null);
+public sealed record TargetSnapshot(string Id, string Endpoint, string Kind, bool Connected, DateTimeOffset ObservedAt, double ConnectMilliseconds, int? ErrorNumber, IReadOnlyList<QueryResult> Queries,string? SourceCollectorId=null, SamplingIntervals? Sampling=null,string DatabaseType="sqlserver");
 public sealed record SampleBatch(int SchemaVersion, Guid BatchId, string CollectorId, string Mode, DateTimeOffset CollectedAt, IReadOnlyList<TargetSnapshot> Targets);
 public sealed record BatchAcknowledgment(bool Acknowledged, Guid BatchId, bool Duplicate, string Mode);
 public sealed record LicenseDirective(string State,bool Allowed,string Reason,DateTimeOffset? ValidUntil,long Version);
@@ -38,6 +38,9 @@ public sealed record AgentOptions
 }
 public sealed record SqlTarget
 {
+    // Historical wire type name retained so existing Agent configurations remain valid.
+    public string DatabaseType { get; init; } = "sqlserver";
+    public string? CredentialRef { get; init; }
     public string Id { get; init; } = "";
     public string Host { get; init; } = "";
     public int Port { get; init; } = 1433;
@@ -46,9 +49,16 @@ public sealed record SqlTarget
     public bool TrustServerCertificate { get; init; }
     public void Validate()
     {
+        if (DatabaseType is not ("sqlserver" or "mysql")) throw new ArgumentException("Unsupported database type.");
+        if (DatabaseType=="mysql" && (Kind!="instance" || TrustServerCertificate || !CredentialReference.Valid(CredentialRef))) throw new ArgumentException("MySQL requires an instance, verified TLS and a local credential reference.");
+        if (DatabaseType=="sqlserver" && CredentialRef is not null) throw new ArgumentException("SQL Server uses Windows service identity.");
         if (string.IsNullOrWhiteSpace(Id) || Id.Length > 80 || string.IsNullOrWhiteSpace(Host) || Host.Length > 253 || Host.Any(c => !(char.IsLetterOrDigit(c) || ".-_:[]".Contains(c))) || Id.Contains("REPLACE_", StringComparison.OrdinalIgnoreCase) || Host.Contains("REPLACE_", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Invalid SQL target ID/host.");
         if (Port is < 1 or > 65535 || string.IsNullOrWhiteSpace(Database) || (Kind != "instance" && Kind != "listener")) throw new ArgumentException("Invalid SQL target port/database/kind.");
     }
+}
+public static class CredentialReference
+{
+    public static bool Valid(string? value)=>value is not null && System.Text.RegularExpressions.Regex.IsMatch(value,"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$");
 }
 public static class Wire
 {

@@ -7,7 +7,7 @@ using DBMonitor.Licensing;
 
 namespace DBMonitor.Portal;
 
-public sealed record PortalTarget(string Id, string Name, string Endpoint, string Kind,string Environment="default");
+public sealed record PortalTarget(string Id, string Name, string Endpoint, string Kind,string Environment="default",string DatabaseType="sqlserver");
 public sealed record PortalSettings(string DatabasePath, string StateDirectory, string CollectorId, string Username, string PasswordHash, string PasswordSalt, int PasswordIterations, List<PortalTarget> Targets,string? ControlDatabasePath=null,string? ReceiverUrl=null,string? ReceiverCertificateSha256=null)
 {
     private ControlStore? control;
@@ -15,7 +15,7 @@ public sealed record PortalSettings(string DatabasePath, string StateDirectory, 
     public LicenseStore Licensing=>licensing??=new LicenseStore(ControlDatabasePath??Path.Combine(Path.GetDirectoryName(DatabasePath)!,"license.db"));
     public LicenseStatus LicenseStatus()=>Licensing.Status(ActiveTargets.Count(t=>t.Kind=="instance"));
     public ControlStore? Control=>ControlDatabasePath is null?null:control??=new ControlStore(ControlDatabasePath){Licensing=Licensing};
-    public List<PortalTarget> ActiveTargets=>Control?.Read().Targets.Where(t=>t.Enabled).Select(t=>new PortalTarget(t.Id,t.Name,$"{t.Host}:{t.Port}",t.Kind,t.Environment)).ToList()??Targets;
+    public List<PortalTarget> ActiveTargets=>Control?.Read().Targets.Where(t=>t.Enabled).Select(t=>new PortalTarget(t.Id,t.Name,$"{t.Host}:{t.Port}",t.Kind,t.Environment,t.DatabaseType)).ToList()??Targets;
     public void Validate()
     {
         if (!Path.IsPathFullyQualified(DatabasePath) || !File.Exists(DatabasePath) || !Path.IsPathFullyQualified(StateDirectory) || string.IsNullOrWhiteSpace(CollectorId) || Targets is null || Targets.Select(t => t.Id).Distinct().Count() != Targets.Count) throw new ArgumentException("Invalid portal settings.");
@@ -42,7 +42,7 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
             foreach(var node in nodes)
             {
                 cancel.ThrowIfCancellationRequested();var header=node.Deserialize<HistoryHeader>(Wire.Json)!;
-                if(header.Kind!="instance"||!expected.Any(e=>e.Id==header.Id&&e.Endpoint.Equals(header.Endpoint,StringComparison.OrdinalIgnoreCase)))continue;
+                if(header.DatabaseType!="sqlserver"||header.Kind!="instance"||!expected.Any(e=>e.Id==header.Id&&e.Endpoint.Equals(header.Endpoint,StringComparison.OrdinalIgnoreCase)))continue;
                 var queries=node.GetProperty("queries").EnumerateArray().Where(q=>q.GetProperty("name").GetString() is "identity" or "backup_inventory" or "backup_history" or "backup_jobs" or "backup_running")
                     .Select(q=>q.Deserialize<QueryResult>(Wire.Json)!).ToList();
                 targets.Add(new(header.Id,header.Endpoint,header.Kind,header.Connected,header.ObservedAt,0,null,queries,header.SourceCollectorId,header.Sampling));
@@ -58,7 +58,7 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
         {
             var expected=settings.ActiveTargets;
             var selected=ControlStore.Rows(db,null,"SELECT payload,received_at FROM selected_sources");
-            var snapshots=selected.Select(r=>JsonSerializer.Deserialize<TargetSnapshot>((string)r["payload"]!,Wire.Json)!).Where(t=>expected.Any(e=>e.Id==t.Id&&e.Endpoint.Equals(t.Endpoint,StringComparison.OrdinalIgnoreCase)&&e.Kind==t.Kind)).ToList();
+            var snapshots=selected.Select(r=>JsonSerializer.Deserialize<TargetSnapshot>((string)r["payload"]!,Wire.Json)!).Where(t=>expected.Any(e=>e.Id==t.Id&&e.Endpoint.Equals(t.Endpoint,StringComparison.OrdinalIgnoreCase)&&e.Kind==t.Kind&&e.DatabaseType==t.DatabaseType)).ToList();
             var latest=snapshots.Count==0?null:new SampleBatch(1,Guid.Empty,"@fleet","live",snapshots.Max(t=>t.ObservedAt),snapshots);
             return new{generatedAt=DateTimeOffset.UtcNow,collectorId="@fleet",receivedAt=selected.Select(r=>(string)r["received_at"]!).OrderDescending().FirstOrDefault(),batch=latest,expectedTargets=expected,source="live",refreshSeconds=20,staleAfterSeconds=180};
         }
@@ -128,6 +128,7 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
             var json = (string)(await payload.ExecuteScalarAsync(cancel) ?? throw new InvalidOperationException("History sample disappeared from read snapshot."));
             var sample = ReadHistorySample(json, target, legacy);
             if (sample is null) continue;
+            if(settings.ActiveTargets.FirstOrDefault(t=>t.Id==target) is { } configured&&(sample.DatabaseType!=configured.DatabaseType||!sample.Endpoint.Equals(configured.Endpoint,StringComparison.OrdinalIgnoreCase)))continue;
             var seconds = previous is null ? 0 : (sample.ObservedAt - previous.ObservedAt).TotalSeconds;
             var canDelta = AlertEngine.ValidInterval(sample,previous);
             double? batchRate = null, readLatency = null, writeLatency = null, ioMiB = null;
@@ -158,6 +159,12 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
                 }
             }
             if (sample.ObservedAt >= rangeStart && sample.ObservedAt <= rangeEnd)
+            {
+                if(sample.DatabaseType=="mysql"){
+                    points.Add(new(sample.ObservedAt,sample.Connected,null,null,null,null,null,null,null,null,
+                        MySqlMetrics.Status(sample,"Threads_connected"),previous?.ObservedAt,sample.Sampling?.PerformanceSeconds??15,
+                        MySqlMetrics.Rate(sample,previous,"Queries"),MySqlMetrics.Status(sample,"Uptime"),MySqlMetrics.Status(sample,"Threads_running")));
+                }else
                 points.Add(new(sample.ObservedAt, sample.Connected, batchRate, readLatency, writeLatency, ioMiB,
                     AlertEngine.Deadlocks(sample, previous),
                     sample.Connected ? Number(Rows(sample, "io_pending").FirstOrDefault(), "oldest_pending_ms") : null,
@@ -165,6 +172,7 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
                     sample.Connected ? Number(Rows(sample, "instances").FirstOrDefault(r => r.ContainsKey("physical_memory_in_use_kb")), "physical_memory_in_use_kb") / 1024 : null,
                     sample.Connected ? Counter(sample, "User Connections") : null, previous?.ObservedAt,
                     sample.Sampling?.PerformanceSeconds ?? 60));
+            }
             previous = sample;
         }
         transaction.Commit();
@@ -182,13 +190,13 @@ public sealed class SnapshotStore(PortalSettings settings, TimeProvider? clock =
         if (node.ValueKind != JsonValueKind.Object) return null;
         var header = node.Deserialize<HistoryHeader>(Wire.Json)!;
         var queries = node.GetProperty("queries").EnumerateArray()
-            .Where(q => q.GetProperty("name").GetString() is "identity" or "instances" or "performance_counters" or "file_io_counters" or "io_pending" or "volume_capacity")
+            .Where(q => q.GetProperty("name").GetString() is "identity" or "instances" or "performance_counters" or "file_io_counters" or "io_pending" or "volume_capacity" or "mysql_status")
             .Select(q => q.Deserialize<QueryResult>(Wire.Json)!).ToList();
         return new(header.Id, header.Endpoint, header.Kind, header.Connected, header.ObservedAt, 0, null,
-            queries, header.SourceCollectorId, header.Sampling);
+            queries, header.SourceCollectorId, header.Sampling,header.DatabaseType);
     }
     private sealed record HistoryHeader(string Id, string Endpoint, string Kind, bool Connected,
-        DateTimeOffset ObservedAt, string? SourceCollectorId, SamplingIntervals? Sampling);
+        DateTimeOffset ObservedAt, string? SourceCollectorId, SamplingIntervals? Sampling,string DatabaseType="sqlserver");
     private static IReadOnlyList<Dictionary<string, object?>> Rows(TargetSnapshot sample, string name) => sample.Queries.FirstOrDefault(q => q.Name == name && SamplingIntervals.Usable(sample,q))?.Rows ?? [];
     private static string? Text(Dictionary<string, object?>? row, string key) => row is not null && row.TryGetValue(key, out var value) && value is not null ? value.ToString()?.Trim() : null;
     private static double? Number(Dictionary<string, object?>? row, string key) => double.TryParse(Text(row, key), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : null;

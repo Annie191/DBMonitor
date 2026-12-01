@@ -1,0 +1,88 @@
+using System.Text.Json;
+using DBMonitor.Agent;
+using DBMonitor.Contracts;
+using DBMonitor.Infrastructure;
+using DBMonitor.Portal;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
+
+var count=0;
+void Check(string name,bool valid){if(!valid)throw new Exception(name);Console.WriteLine("PASS "+name);count++;}
+void Reject(string name,Action action){try{action();throw new Exception("Expected rejection: "+name);}catch(ArgumentException){Check(name,true);}}
+var now=DateTimeOffset.UtcNow;
+var target=new SqlTarget{Id="mysql",Host="localhost",Port=23306,Database="information_schema",DatabaseType="mysql",CredentialRef="lab"};
+target.Validate();
+Check("old target JSON defaults to SQL Server",JsonSerializer.Deserialize<SqlTarget>("{\"id\":\"sql\",\"host\":\"sql\"}",Wire.Json)!.DatabaseType=="sqlserver");
+Check("old snapshot JSON defaults to SQL Server",JsonSerializer.Deserialize<TargetSnapshot>("{\"id\":\"sql\",\"endpoint\":\"sql:1433\",\"kind\":\"instance\",\"queries\":[]}",Wire.Json)!.DatabaseType=="sqlserver");
+Reject("credential reference rejects traversal",()=> (target with{CredentialRef="../password"}).Validate());
+Reject("MySQL cannot disable certificate verification",()=> (target with{TrustServerCertificate=true}).Validate());
+Reject("MySQL cannot masquerade as free Listener",()=> (target with{Kind="listener"}).Validate());
+Check("supported versions scoped explicitly",MySqlCollector.VersionSupported("8.4.7")&&MySqlCollector.VersionSupported("8.0.44-commercial")&&!MySqlCollector.VersionSupported("10.11.2-MariaDB")&&!MySqlCollector.VersionSupported("8.0.21"));
+var collector=new MySqlCollector(new FakeFactory());
+var collected=await collector.Collect(target,CancellationToken.None);
+Check("collector returns native engine and all five bounded query groups",collected.Connected&&collected.DatabaseType=="mysql"&&collected.Queries.Count==5);
+Check("no credentials in snapshot",!JsonSerializer.Serialize(collected,Wire.Json).Contains("credential",StringComparison.OrdinalIgnoreCase));
+Check("standalone is not a replication failure",MySqlMetrics.ReplicationBad(collected)==false);
+var failed=await new MySqlCollector(new FakeFactory(fail:true)).Collect(target,CancellationToken.None);
+Check("connect failure returns bounded numeric error",!failed.Connected&&failed.ErrorNumber==-1&&failed.Queries.Count==0);
+var canceled=new CancellationToken(true);try{await collector.Collect(target,canceled);throw new Exception("Cancellation swallowed");}catch(OperationCanceledException){Check("caller cancellation propagates",true);}
+TargetSnapshot Sample(int offset,double queries=100,double uptime=1000,string uuid="uuid",string source="agent",string? io="Yes",string? sql="Yes",double? lag=0)=>new("mysql","localhost:23306","instance",true,now.AddSeconds(offset),1,null,
+ [new("identity","ok",null,[new(){["server_uuid"]=uuid}]),new("mysql_status","ok",null,[new(){["Queries"]=queries,["Uptime"]=uptime,["Threads_connected"]=3}]),
+ new("mysql_replication","ok",null,[new(){["Channel_Name"]="channel",["Replica_IO_Running"]=io,["Replica_SQL_Running"]=sql,["Seconds_Behind_Source"]=lag,["Last_IO_Errno"]=0,["Last_SQL_Errno"]=0}])],source,new(),"mysql");
+var prior=Sample(0);var current=Sample(15,160,1015);
+Check("QPS uses delta and actual interval",MySqlMetrics.Rate(current,prior,"Queries")==4);
+Check("first sample has no rate",MySqlMetrics.Rate(current,null,"Queries") is null);
+Check("restart invalidates rate",MySqlMetrics.Rate(Sample(15,160,10),prior,"Queries") is null);
+Check("counter reset invalidates rate",MySqlMetrics.Rate(Sample(15,10,1015),prior,"Queries") is null);
+Check("source switch invalidates rate",MySqlMetrics.Rate(current with{SourceCollectorId="backup"},prior,"Queries") is null);
+Check("UUID change invalidates rate",MySqlMetrics.Rate(Sample(15,160,1015,"other"),prior,"Queries") is null);
+Check("gap invalidates rate",MySqlMetrics.Rate(Sample(200,160,1200),prior,"Queries") is null);
+Check("stopped applier with receiving thread running is unhealthy",MySqlMetrics.ReplicationBad(Sample(0,sql:"No",lag:null))==true);
+Check("NULL delay is unknown",MySqlMetrics.ReplicationBad(Sample(0,lag:null),60) is null);
+Check("excess lag fires",MySqlMetrics.ReplicationBad(Sample(0,lag:61),60)==true);
+Check("permission failure cannot recover replication",MySqlMetrics.ReplicationBad(current with{Queries=[new("mysql_replication","permission_denied",1227,[])]}) is null);
+Check("unknown thread field is not healthy",MySqlMetrics.ReplicationBad(Sample(0,io:null)) is null);
+Check("old successful replication payload is stale",MySqlMetrics.ReplicationBad(current with{Queries=[new("mysql_replication","ok",null,[],now.AddMinutes(-10))]}) is null);
+var root=Path.GetFullPath(Path.Combine(".local","mysql-checks",Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);
+var control=new ControlStore(Path.Combine(root,"control.db"));
+control.SaveCollector(new("agent","Agent"),0,false,"test");
+control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),1,"test");
+Check("legacy Agent gets no MySQL assignment",control.Assignment("agent",false).Targets.Count==0);
+Check("capable Agent gets credential reference only",control.Assignment("agent",true).Targets.Single().CredentialRef=="lab");
+Reject("existing target cannot change engines",()=>control.SaveTarget(control.Read().Targets.Single() with{DatabaseType="sqlserver",CredentialRef=null},2,"test"));
+var scoped=new AccessContext(new("user","reader","Reader","","active",false,null,1,[new("reader","target",["mysql"])],true),AccessCatalog.Defaults(),[new("mysql","MySQL","environment",true)]);
+var sensitive=current with{Queries=[new("mysql_replication","ok",null,[new(){["Channel_Name"]="demo",["Replica_SQL_Running"]="Yes",["Source_Host"]="hidden-upstream",["Source_User"]="secret-user",["Source_Password"]="secret-password"}]),new("unreviewed_query","ok",null,[new(){["value"]="hidden"}])]};
+var projected=JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[sensitive]),expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance","test","mysql")}},scoped),Wire.Json);
+Check("MySQL projection exposes reviewed metrics only",projected.Contains("Replica_SQL_Running")&&!projected.Contains("hidden-upstream")&&!projected.Contains("secret-user")&&!projected.Contains("secret-password")&&!projected.Contains("unreviewed_query"));
+var denied=scoped with{User=scoped.User with{Bindings=[]}};
+Check("unauthorized target omitted including expected counts",!JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[sensitive]),expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance")}},denied),Wire.Json).Contains("localhost:23306"));
+var settings=new PortalSettings(Path.Combine(root,"batches.db"),root,"agent","admin","","",600000,[new("mysql","MySQL","localhost:23306","instance","test","mysql")]);
+var engine=new AlertEngine(settings);var rules=AlertRule.Defaults();
+var broken=Sample(0,sql:"No",lag:null);var badSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[broken]),null,rules);
+Check("MySQL does not evaluate SQL Server rules",!badSignals.Any(s=>s.RuleId is "database" or "ag_replica" or "write_latency"));
+Check("replication rule fires",badSignals.Single(s=>s.RuleId=="mysql_replication").Bad==true);
+var store=new AlertStore(settings,DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(root,"keys"))));
+store.Apply(badSignals,now,false);
+store.Apply(engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now.AddSeconds(15),[current]),null,rules),now.AddSeconds(15),false);
+using(var db=store.Open())Check("single healthy sample cannot recover two-sample rule",ControlStore.Rows(db,null,"SELECT id FROM incidents WHERE rule_id='mysql_replication' AND resolved_at IS NULL").Count==1);
+var next=Sample(30,220,1030);
+store.Apply(engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now.AddSeconds(30),[next]),null,rules),now.AddSeconds(30),false);
+using(var db=store.Open())Check("two independent healthy samples recover",ControlStore.Rows(db,null,"SELECT id FROM incidents WHERE rule_id='mysql_replication' AND resolved_at IS NOT NULL").Count==1);
+using(var db=new SqliteConnection("Data Source="+settings.DatabasePath)){
+ db.Open();ControlStore.Run(db,null,"CREATE TABLE batches(collector_id TEXT,mode TEXT,collected_at TEXT,received_at TEXT,payload TEXT)");
+ foreach(var sample in new[]{prior,current,next})ControlStore.Run(db,null,"INSERT INTO batches VALUES('agent','live',$time,$time,$payload)",("$time",sample.ObservedAt.ToString("O")),("$payload",JsonSerializer.Serialize(new SampleBatch(1,Guid.NewGuid(),"agent","live",sample.ObservedAt,[sample]),Wire.Json)));
+}
+var history=JsonSerializer.SerializeToElement(await new SnapshotStore(settings,new FixedClock(now.AddSeconds(31))).History("mysql",1,CancellationToken.None),Wire.Json);
+Check("MySQL history exposes QPS without SQL Server metrics",history.GetProperty("points")[1].GetProperty("qps").GetDouble()==4&&history.GetProperty("points")[1].GetProperty("batchRate").ValueKind==JsonValueKind.Null);
+Console.WriteLine($"{count} MySQL checks passed.");
+
+sealed class FixedClock(DateTimeOffset now) : TimeProvider { public override DateTimeOffset GetUtcNow()=>now; }
+sealed class FakeFactory(bool fail=false) : IMySqlQuerySessionFactory
+{
+ public Task<IMySqlQuerySession> Open(SqlTarget target,CancellationToken token){token.ThrowIfCancellationRequested();if(fail)throw new IOException("synthetic secret must not escape");return Task.FromResult<IMySqlQuerySession>(new FakeSession());}
+}
+sealed class FakeSession : IMySqlQuerySession
+{
+ public Task<QueryResult> Execute(string name,string sql,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(new QueryResult(name,"ok",null,name=="identity"?[new(){["product_version"]="8.4.7"}]:[]));}
+ public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
+}

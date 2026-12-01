@@ -1,0 +1,98 @@
+# MySQL Demo 开发验证记录
+
+日期：2026-12-01（Asia/Shanghai）。状态：本地开发验收，不是正式发行或客户现场验收。
+
+## 1. 实际环境
+
+- Windows x64，源码目录F:/DBMonitor，本地分支demo/mysql-adapter。
+- .NET SDK 10.0.402，独立安装在忽略目录.local/dotnet；下载后与微软发行元数据的SHA-512核对。
+- Oracle MySQL Community Server 8.4.7 Windows便携发行，两个独立数据目录，监听127.0.0.1:23306/23307。
+- MySQL发行ZIP的本次下载SHA-256为FD9BDBD4B5A878D31C8E4067078BD60665B1B3C4677FA1F099416D194B458AFF。此值记录本次下载内容，不替代发布者签名验证。
+- 自建隔离测试CA及localhost证书；MySQL、Receiver和Portal均使用TLS；MySQL使用VerifyFull并验证CA与主机名。
+- GTID经典复制，独立监控账号；Windows控制台Agent后台运行，未安装Windows系统服务。
+- Portal https://localhost:8443，Receiver https://localhost:10081；浏览器为无头Edge/Playwright。
+
+## 2. 构建和依赖
+
+Agent、Receiver、Portal、MySqlDemo工具的Release构建均通过，零警告、零错误。
+
+首次还原发现旧依赖的NuGet审计错误，未禁用审计或降低警告等级：MySqlConnector最终锁定2.6.2；Pkcs显式约束10.0.13；Windows Forms签发工具使用框架自带Pkcs，避免显式引用裁剪警告。最终构建和相关签发回归通过。
+
+## 3. 自动回归
+
+| 检查项目 | 通过数 |
+|---|---:|
+| AccessChecks | 25 |
+| AgentChecks | 23 |
+| AlertChecks | 40 |
+| BackupChecks | 71 |
+| CapacityChecks | 15 |
+| CollectorDeletionChecks | 29 |
+| ContextChecks | 13 |
+| DiagnosisChecks | 30 |
+| EnrollmentChecks | 40 |
+| FleetChecks | 22 |
+| HistoryChecks | 35 |
+| LayeredChecks | 50 |
+| LicenseChecks | 37 |
+| LicenseIssuerChecks | 12 |
+| MailChecks | 50 |
+| OverviewChecks | 12 |
+| MySqlChecks（新增） | 34 |
+| 合计 | **538** |
+
+结果来自实际程序输出的PASS条目，每个项目退出码均为0；不是从测试代码推测。机器可读汇总位于.local/regression-results.json，各项目输出保存在.local/*-result.txt。
+
+新增检查覆盖旧JSON缺省SQL Server、引用路径校验、TLS不可关闭、禁止伪装Listener、版本范围、统一快照、取消与连接失败、QPS计算、首样本/重启/计数重置/UUID/来源切换/缺口、空复制、线程停止、NULL延迟、权限缺失、旧Agent能力过滤、引擎身份保持、字段及目标权限、告警独立采样恢复与历史趋势。
+
+原有SQL Server检查使用合成数据或模拟查询会话；验证了代码回归，没有连接真实SQL Server、执行真实AG切换或验证Windows域身份。
+
+## 4. 真实链路检查
+
+MySqlDemo check-live实际完成以下10项：
+
+1. 主实例通过TLS成功执行五组采集查询。
+2. 副本通过TLS成功执行五组采集查询，复制正常。
+3. 未声明MySQL能力的旧Agent请求不取得MySQL目标。
+4. AgentRunner生成批次、HTTPS上报，并收到匹配的持久化ACK。
+5. 两个MySQL目标进入选定来源存储，采样载荷没有监控密码。
+6. 相同批次重传返回Duplicate ACK。
+7. 将已绑定MySQL目标伪造为SQL Server上报得到403。
+8. 本机缺失凭据引用时连接失败关闭。
+9. 实际错误MySQL密码得到数值认证错误1045。
+10. 实际不可信CA导致TLS连接被拒绝。
+
+输出保存在.local/mysql-demo/live-validation.txt。另核对assignment、源码、日志与输出边界，未将实验密码、Token或私钥放入Git跟踪候选文件。
+
+## 5. 真实浏览器和故障恢复
+
+首轮浏览器14项通过，包括Portal创建MySQL对象；后续复测复用既有停用探针，省略重复创建，其他检查继续执行。最终运行结果与截图在.local/mysql-demo/browser-validation.json及同目录PNG。
+
+- 真实登录和MySQL快照、实例版本、线程与GTID显示。
+- 快照不包含监控密码；表单只接收CredentialRef。
+- 新增MySQL时默认3306和information_schema；通过真实表单保存目标，测试结束后停用该探针并保留历史。
+- 历史接口产生实际QPS点，页面未将其标成SQL Server批处理速率。
+- 桌面1440px与手机390px检查，手机页面无整页横向溢出，无JavaScript异常。
+- 在固定隔离副本localhost:23307实际执行STOP REPLICA SQL_THREAD，I/O线程仍运行；既有后台告警链路生成持久复制告警。
+- 执行START REPLICA SQL_THREAD后，告警经独立健康采样恢复；未人工修改告警数据库或伪造恢复记录。
+- 通知通道保持停用，未发送真实外部邮件或短信。
+
+保存的截图：performance-desktop.png、replication-mobile.png、replication-alert.png。
+
+## 6. 安装脚本与静态检查
+
+- PowerShell启动、停止脚本通过语法解析；实际完成一次停止并保留全部状态，再启动并继续采集。
+- JavaScript语法、Python语法、Bash脚本语法及Compose YAML解析通过。
+- Git diff空白检查通过。运行目录、DPAPI文件、数据库、私钥被.gitignore排除。
+- 修改与新文件与本次实验密码/Token做字符串比对，未发现运行秘密混入源码。
+
+## 7. 未验证和未交付
+
+- Docker未安装，Compose仅做配置解析与脚本语法检查，未运行容器；实际数据库验证使用Windows便携主从。
+- Ubuntu上的构建、安装、升级和资源压力未实机验证。
+- Windows服务安装、gMSA/普通域服务账户的真实权限及SQL Server端到端采集未验证。
+- MySQL 8.0其他小版本、云数据库及多通道规模未实机验收；当前按实例聚合复制告警。
+- 没有自动故障转移、MySQL慢SQL/日志/备份/巡检或完整V3功能验收。
+- 没有生成正式发行包、变更冻结软件版本、推送修改到公开GitHub或创建Release。
+
+现场部署前仍须完成相应支持矩阵、兼容、服务身份、备份恢复和回退验收。开发Demo测试不能替代客户生产验证。

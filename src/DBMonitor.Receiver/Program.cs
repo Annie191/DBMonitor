@@ -57,7 +57,7 @@ if(control is not null)
         ctx.Response.Headers.CacheControl="no-store";
         var status=control.GetEnrollmentStatus(id,ctx.Request.Headers.Authorization.ToString());return status is null?Results.NotFound():Results.Json(status);
     }).RequireRateLimiting("enrollment");
-    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());return c is null?Results.Unauthorized():Results.Json(control.Assignment(c.Id));});
+    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());return c is null?Results.Unauthorized():Results.Json(control.Assignment(c.Id,request.Headers["X-DBMonitor-Engines"].ToString().Split(',').Contains("mysql")));});
     app.MapPost("/api/v1/agent/database-events",async(HttpContext ctx)=>{
         var sender=control.Authenticate(ctx.Request.Headers.Authorization.ToString());
         if(sender is null)return Results.Unauthorized();
@@ -101,13 +101,14 @@ app.MapPost("/api/v1/batches", async (HttpRequest request, CancellationToken can
     if(control is not null&&batch.Mode=="live")
     {
         var allowed=control.Assignment(sender.Id).Targets;
-        if(batch.Targets.Any(t=>!allowed.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))return Results.StatusCode(403);
+        if(batch.Targets.Any(t=>!allowed.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&a.DatabaseType==t.DatabaseType&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))return Results.StatusCode(403);
         batch=batch with{Targets=batch.Targets.Select(t=>t with{SourceCollectorId=sender.Id}).ToList()};
     }
     var now = DateTimeOffset.UtcNow;
     if (batch.CollectedAt > now.AddMinutes(5) || batch.CollectedAt < now.AddHours(-25)) return Results.BadRequest(new { error = "outside_ingestion_window" });
     if (batch.Targets.Any(t => string.IsNullOrWhiteSpace(t.Endpoint) || t.Kind is not ("instance" or "listener") || t.ObservedAt > batch.CollectedAt.AddMinutes(1) || t.ObservedAt < now.AddHours(-25) || t.ConnectMilliseconds < 0)) return Results.BadRequest(new { error = "invalid_target_snapshot" });
     if (batch.Targets.Any(t => t.Queries is null || t.Queries.Count > 20 || t.Queries.Any(q => q is null || q.Rows is null || q.Rows.Count > 1000))) return Results.BadRequest(new { error = "query_limits" });
+    if(batch.Targets.Any(t=>t.DatabaseType is not ("sqlserver" or "mysql")||t.DatabaseType=="mysql"&&(t.Kind!="instance"||t.Queries.Any(q=>q.Name is not ("identity" or "mysql_status" or "mysql_variables" or "mysql_replication" or "mysql_databases")))))return Results.BadRequest(new{error="invalid_engine_queries"});
     if(batch.Targets.Any(t=>t.Sampling is {Valid:false}||t.Queries.Any(q=>q.ObservedAt is { } time&&(time>t.ObservedAt.AddSeconds(30)||time<t.ObservedAt.AddMinutes(-15)))))return Results.BadRequest(new{error="invalid_query_time_or_sampling_profile"});
     if(batch.Targets.Any(t=>t.Kind=="listener"&&t.Queries.Any(q=>q.Name is not ("identity" or "auth"))))return Results.BadRequest(new{error="listener_query_scope"});
     // Body upload may have crossed the commercial deadline; check again before persistence.

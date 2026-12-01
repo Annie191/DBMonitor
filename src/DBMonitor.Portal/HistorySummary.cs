@@ -5,7 +5,7 @@ namespace DBMonitor.Portal;
 public sealed record HistoryPoint(DateTimeOffset Time, bool Connected, double? BatchRate, double? ReadLatency,
     double? WriteLatency, double? IoMiB, double? Deadlocks, double? PendingIoMs, double? DiskFreePercent,
     double? MemoryMiB, double? Connections, DateTimeOffset? IntervalStart,
-    [property: JsonIgnore] int ExpectedIntervalSeconds);
+    [property: JsonIgnore] int ExpectedIntervalSeconds,double? Qps=null,double? UptimeSeconds=null,double? ThreadsRunning=null);
 
 public sealed record PeriodMetric(double? Value, bool Partial, int ValidCount, int MissingCount,
     DateTimeOffset? From, DateTimeOffset? To, double? CoverageSeconds = null, DateTimeOffset? PeakAt = null);

@@ -1,0 +1,39 @@
+# Optional Linux-container equivalent. Windows portable lab is the validated path.
+# Prepare certificates and docker.env using DBMonitor.MySqlDemo prepare first.
+services:
+  mysql-primary:
+    image: mysql:8.4.7
+    env_file: ../../.local/mysql-demo/docker.env
+    ports: ["127.0.0.1:23306:3306"]
+    command: ["--server-id=1", "--gtid-mode=ON", "--enforce-gtid-consistency=ON", "--log-bin=binlog", "--require-secure-transport=ON", "--ssl-ca=/tls/ca.pem", "--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server.key"]
+    volumes:
+      - primary-data:/var/lib/mysql
+      - ../../.local/mysql-demo/ca.pem:/tls/ca.pem:ro
+      - ../../.local/mysql-demo/server.pem:/tls/server.pem:ro
+      - ../../.local/mysql-demo/server.key:/tls/server.key:ro
+      - ./init-monitor.sh:/docker-entrypoint-initdb.d/init-monitor.sh:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      interval: 5s
+      retries: 30
+  mysql-replica:
+    image: mysql:8.4.7
+    env_file: ../../.local/mysql-demo/docker.env
+    ports: ["127.0.0.1:23307:3306"]
+    command: ["--server-id=2", "--gtid-mode=ON", "--enforce-gtid-consistency=ON", "--log-bin=binlog", "--relay-log=relay", "--require-secure-transport=ON", "--ssl-ca=/tls/ca.pem", "--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server.key"]
+    volumes:
+      - replica-data:/var/lib/mysql
+      - ../../.local/mysql-demo/ca.pem:/tls/ca.pem:ro
+      - ../../.local/mysql-demo/server.pem:/tls/server.pem:ro
+      - ../../.local/mysql-demo/server.key:/tls/server.key:ro
+      - ./init-monitor.sh:/docker-entrypoint-initdb.d/init-monitor.sh:ro
+      - ./configure-replica.sh:/lab/configure-replica.sh:ro
+    depends_on:
+      mysql-primary: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      interval: 5s
+      retries: 30
+volumes:
+  primary-data:
+  replica-data:

@@ -36,7 +36,7 @@ const ClusterUI=(()=>{
   return ['同步正常','ok'];
  }
  function build(){
-  const all=targets(),nodes=all.filter(t=>t.kind==='instance'),groups=new Map(),unidentified=[];
+  const all=targets().filter(t=>(t.databaseType??'sqlserver')==='sqlserver'),nodes=all.filter(t=>t.kind==='instance'),groups=new Map(),unidentified=[];
   for(const id of known.keys())if(!nodes.some(t=>t.id===id))known.delete(id);
   for(const t of nodes){
    const signature=key(t.environment,t.endpoint);

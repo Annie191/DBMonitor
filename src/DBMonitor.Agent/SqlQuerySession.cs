@@ -15,6 +15,7 @@ public sealed class SqlQuerySessionFactory : ISqlQuerySessionFactory
 {
     public async Task<ISqlQuerySession> Open(SqlTarget target,CancellationToken cancellation)
     {
+        if(target.DatabaseType!="sqlserver")throw new ArgumentException("SQL Server target required.");
         var connection=new SqlConnection(new SqlConnectionStringBuilder{
             DataSource=$"tcp:{target.Host},{target.Port}",InitialCatalog=target.Database,IntegratedSecurity=true,
             Encrypt=SqlConnectionEncryptOption.Mandatory,TrustServerCertificate=target.TrustServerCertificate,

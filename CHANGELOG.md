@@ -6,6 +6,8 @@
 
 ## 待发布
 
+- 2026-12-01：新增本地 MySQL Monitoring Adapter Demo：Windows Agent 多数据库采集分发、MySqlConnector、DPAPI 本机凭据引用、旧 Agent 能力协商、MySQL 实例配置、字段权限投影、QPS/连接/活动线程趋势、经典复制状态及延迟告警。复用 SchemaVersion 1 的 SampleBatch、HTTPS 上报、Spool、ACK、来源选择和许可控制；SQL Server 仍使用原域认证采集。增加本机隔离 MySQL 8.4.7 TLS/GTID 主从环境、启动停止工具、回归检查及浏览器故障恢复验证。修正构建依赖审计错误（MySqlConnector 2.6.2、Pkcs 10.0.13）。仅开发验证，未生成正式安装包、未发布新版本或改动客户环境；真实 SQL Server 域环境及 Ubuntu 实机仍需验收。
+
 - 2026-11-22：整理 GitHub 脱敏源码快照；排除凭据、私钥、现场配置、日志和冻结介质，替换示例环境标识及死锁实测夹具，补充源码构建与发布范围说明。没有发布新产品版本或升级在线环境。
 
 - 2026-11-11：完善使用手册版本管理，建立[专用版本记录](docs/manual-history.md)与[修订表模板](docs/templates/manual-revision-record.md)，按冻结档案补齐1.2.3至1.2.5的章节变化、适用版本和客户操作要求。后续手册须内置修订记录，并同步Word/PDF/Markdown、更新说明及归档校验；要求已写入版本规范和AGENTS.md。本次仅维护规则和索引，未重发手册或更改程序版本，下一正式交付仍为1.2.6。

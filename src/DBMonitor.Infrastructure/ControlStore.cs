@@ -9,9 +9,9 @@ using DBMonitor.Licensing;
 namespace DBMonitor.Infrastructure;
 
 public sealed record ManagedCollector(string Id,string Name,bool Enabled=true,int IntervalSeconds=60,string? Environment=null);
-public sealed record ManagedTarget(string Id,string Name,string Environment,string Host,int Port,string Database,string Kind,bool TrustServerCertificate,bool Enabled,List<string> Collectors,string PreferredCollector)
+public sealed record ManagedTarget(string Id,string Name,string Environment,string Host,int Port,string Database,string Kind,bool TrustServerCertificate,bool Enabled,List<string> Collectors,string PreferredCollector,string DatabaseType="sqlserver",string? CredentialRef=null)
 {
-    public SqlTarget Sql()=>new(){Id=Id,Host=Host,Port=Port,Database=Database,Kind=Kind,TrustServerCertificate=TrustServerCertificate};
+    public SqlTarget Sql()=>new(){Id=Id,Host=Host,Port=Port,Database=Database,Kind=Kind,TrustServerCertificate=TrustServerCertificate,DatabaseType=DatabaseType,CredentialRef=CredentialRef};
 }
 public sealed record FleetDocument(long Revision,List<ManagedCollector> Collectors,List<ManagedTarget> Targets);
 public sealed partial class ControlStore
@@ -99,6 +99,7 @@ public sealed partial class ControlStore
     public FleetDocument SaveTarget(ManagedTarget target,long revision,string actor)
     {
         using var db=Open();using var tx=db.BeginTransaction();var old=Read(db,tx);if(old.Revision!=revision)throw new ArgumentException("配置已被更新，请刷新后重试。");
+        if(old.Targets.FirstOrDefault(t=>t.Id==target.Id) is {} existing&&existing.DatabaseType!=target.DatabaseType)throw new ArgumentException("更换数据库类型请创建新监控标识，避免混用历史数据。");
         var doc=old with{Revision=old.Revision+1,Targets=old.Targets.Where(t=>t.Id!=target.Id).Append(target).ToList()};Save(db,tx,doc,actor,"target_updated",target.Id);tx.Commit();return doc;
     }
     public static string Hash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
@@ -108,9 +109,9 @@ public sealed partial class ControlStore
         using var db=Open();var id=Rows(db,null,"SELECT id FROM collector_tokens WHERE hash=$hash",("$hash",Hash(authorization[7..]))).FirstOrDefault()?["id"] as string;
         return Read(db,null).Collectors.FirstOrDefault(c=>c.Id==id);
     }
-    public AgentAssignment Assignment(string id)
+    public AgentAssignment Assignment(string id,bool includeMySql=true)
     {
-        var doc=Read();var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
+        var doc=Read();var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)&&(includeMySql||t.DatabaseType=="sqlserver")).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
     }
     public void Heartbeat(string collector,AgentHeartbeat heartbeat)
     {

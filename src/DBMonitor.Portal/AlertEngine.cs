@@ -19,6 +19,18 @@ public sealed class AlertEngine(PortalSettings settings)
             var okQueries = target?.Queries.Count > 0;
             var failures = target?.Queries.Where(q => q.Status != "ok").Select(q => q.Name + ": " + q.Status).ToArray() ?? [];
             Add("query", connected && okQueries ? failures.Length > 0 : null, failures.Length, failures.Length > 0 ? string.Join("；", failures) : "监控查询均成功。");
+            if(expected.DatabaseType=="mysql"){
+                var usable=connected&&target!.DatabaseType=="mysql";
+                var replication=target?.Queries.FirstOrDefault(q=>q.Name=="mysql_replication");
+                foreach(var id in new[]{"mysql_replication","mysql_replication_lag"}){
+                    var rule=rules.FirstOrDefault(r=>r.Id==id);if(rule is null)continue;
+                    var bad=usable?MySqlMetrics.ReplicationBad(target,id=="mysql_replication_lag"?rule.Threshold:null):null;
+                    var channels=MySqlMetrics.Rows(target,"mysql_replication");
+                    var detail=channels is null?"复制状态不可用。":channels.Count==0?"未配置副本通道；不据此断言实例是主库。":string.Join("；",channels.Select(r=>$"通道 {MySqlMetrics.Text(r,"Channel_Name")??"默认"}：I/O={MySqlMetrics.Text(r,"Replica_IO_Running")}，SQL={MySqlMetrics.Text(r,"Replica_SQL_Running")}，延迟={MySqlMetrics.Text(r,"Seconds_Behind_Source")??"未知"} 秒"));
+                    signals.Add(new(id,expected.Id,expected.Name,bad,null,detail,ObservedAt:replication?.ObservedAt));
+                }
+                continue;
+            }
             Check("database", "databases", rows => rows.Where(r => Text(r, "state_desc") != "ONLINE").Select(r => Text(r, "name") + ": " + Text(r, "state_desc")));
             Check("ag_replica", "ag_replicas", rows => rows.Where(r => True(r, "is_local") && (Text(r, "synchronization_health_desc") != "HEALTHY" || Text(r, "connected_state_desc") != "CONNECTED")).Select(r => Text(r, "ag_name") + ": " + Text(r, "synchronization_health_desc") + "/" + Text(r, "connected_state_desc")));
             Check("ag_database", "ag_databases", rows => rows.Where(r => True(r, "is_local") && (True(r, "is_suspended") || Text(r, "synchronization_health_desc") != "HEALTHY")).Select(r => Text(r, "database_name") + ": " + Text(r, "synchronization_state_desc") + (True(r, "is_suspended") ? " / 已挂起" : "")));

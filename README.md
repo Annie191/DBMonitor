@@ -6,6 +6,8 @@
 
 本仓库为经过脱敏的源码快照，不包含客户环境配置、账户密码、私钥、令牌、运行数据库、现场日志或安装包。公开源码不代表授予开源许可，权利声明见 [NOTICE.txt](NOTICE.txt)。
 
+当前本地开发分支新增 **MySQL Monitoring Adapter Demo**，尚未正式发行，不改变下述历史交付版本。已打通 Windows Agent、HTTPS Receiver、Portal 展示与经典复制告警；启动、凭据配置、验证范围和五分钟演示见 [MySQL Demo 开发说明](docs/mysql-demo.md)。
+
 ## 当前版本
 
 | 项目 | 版本 |

@@ -7,7 +7,11 @@ public static class AccessProjection
 {
     // Explicit output fields: newly collected columns remain private until reviewed.
     static readonly Dictionary<string,string[]> Fields=new(){
-        ["identity"]="server_name physical_host product_version edition is_hadr_enabled sql_time".Split(' '),
+        ["identity"]="server_name physical_host product_version edition is_hadr_enabled sql_time server_uuid".Split(' '),
+        ["mysql_status"]="Uptime Threads_connected Threads_running Queries Questions Connections Aborted_connects Bytes_received Bytes_sent Innodb_buffer_pool_pages_total Innodb_buffer_pool_pages_free Innodb_buffer_pool_reads Innodb_buffer_pool_read_requests Innodb_row_lock_current_waits Innodb_deadlocks".Split(' '),
+        ["mysql_variables"]="max_connections read_only super_read_only gtid_mode".Split(' '),
+        ["mysql_replication"]="Channel_Name Source_UUID Source_Host Source_Port Replica_IO_Running Replica_SQL_Running Seconds_Behind_Source Last_IO_Errno Last_SQL_Errno Retrieved_Gtid_Set Executed_Gtid_Set Auto_Position".Split(' '),
+        ["mysql_databases"]="name character_set collation_name".Split(' '),
         ["auth"]="auth_scheme encrypt_option local_net_address local_tcp_port".Split(' '),
         ["instances"]="cpu_count physical_memory_kb sqlserver_start_time physical_memory_in_use_kb memory_utilization_percentage".Split(' '),
         ["databases"]="database_id name state_desc recovery_model_desc is_read_only is_query_store_on".Split(' '),
@@ -41,6 +45,7 @@ public static class AccessProjection
                 foreach(var row in query?["rows"]?.AsArray()??[]){
                     if(!global&&(name=="listeners"||name is "ag_replicas" or "ag_databases"&&!Local(row)))continue;
                     var clean=new JsonObject();foreach(var field in allowed)if(row?[field] is JsonNode node)clean[field]=node.DeepClone();
+                    if(!global&&name=="mysql_replication")foreach(var field in new[]{"Source_UUID","Source_Host","Source_Port","Retrieved_Gtid_Set","Executed_Gtid_Set"})clean.Remove(field);
                     // A Listener can land on a node outside the caller's instance scope.
                     if(!global&&target["kind"]?.ToString()=="listener"&&name=="identity"){clean.Remove("server_name");clean.Remove("physical_host");}
                     rows.Add(clean);

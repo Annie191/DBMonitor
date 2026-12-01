@@ -4,10 +4,10 @@ using DBMonitor.Contracts;
 
 namespace DBMonitor.Agent;
 
-public sealed class AgentRunner(AgentOptions options, HttpClient http, SqlCollector collector, ILogger<AgentRunner> logger, DiagnosticLog log, EnrollmentClient enrollment)
+public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabaseCollector collector, ILogger<AgentRunner> logger, DiagnosticLog log, EnrollmentClient enrollment)
 {
     private volatile AgentAssignment? assignment;
-    public List<SqlTarget> DatabaseLogTargets(){var current=assignment;return options.ManagedConfiguration&&current is {Enabled:true,DatabaseLogVersion:1}&&current.License?.Allowed!=false&&!(current.License?.ValidUntil is {} until&&DateTimeOffset.UtcNow>=until)?current.Targets.Where(t=>t.Kind=="instance").ToList():[];}
+    public List<SqlTarget> DatabaseLogTargets(){var current=assignment;return options.ManagedConfiguration&&current is {Enabled:true,DatabaseLogVersion:1}&&current.License?.Allowed!=false&&!(current.License?.ValidUntil is {} until&&DateTimeOffset.UtcNow>=until)?current.Targets.Where(t=>t.Kind=="instance"&&t.DatabaseType=="sqlserver").ToList():[];}
     public SamplingIntervals Sampling => SamplingIntervals.FromLegacyInterval(assignment?.IntervalSeconds??options.IntervalSeconds);
     public bool Layered => !options.ManagedConfiguration||assignment?.SamplingVersion==1;
     public int IntervalSeconds => Layered?Sampling.PerformanceSeconds:assignment?.IntervalSeconds??options.IntervalSeconds;

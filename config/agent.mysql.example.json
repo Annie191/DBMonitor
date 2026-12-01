@@ -1,0 +1,22 @@
+{
+  "collectorId": "mysql-example-agent",
+  "receiverUrl": "https://REPLACE_RECEIVER_HOST:10081",
+  "tokenFile": "C:\\ProgramData\\DBMonitor\\Agent\\collector.token",
+  "receiverCertificateSha256": null,
+  "dataDirectory": "C:\\ProgramData\\DBMonitor\\Agent\\data",
+  "intervalSeconds": 60,
+  "maxSpoolMiB": 64,
+  "managedConfiguration": false,
+  "targets": [
+    {
+      "id": "REPLACE_MYSQL_TARGET_ID",
+      "databaseType": "mysql",
+      "credentialRef": "mysql-monitor",
+      "host": "REPLACE_MYSQL_FQDN",
+      "port": 3306,
+      "database": "information_schema",
+      "kind": "instance",
+      "trustServerCertificate": false
+    }
+  ]
+}
