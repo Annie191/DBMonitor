@@ -114,3 +114,15 @@ MySqlDemo check-live实际完成以下10项：
 本次使用隔离输出目录.local/replication-rule-fix-artifacts；汇总为.local/replication-rule-fix-results.json。本次没有重启或部署正在运行的Demo，也没有重新执行真实MySQL故障注入；上述规则及生命周期验证使用合成数据和临时SQLite。前述2026-12-01记录按当时事实保留，不能把其538项计作本次重新执行。
 
 按用户要求将开发修复同步到用户Fork的demo/mysql-adapter分支；未改动批次协议、存储结构、权限或正式发行版本。
+
+## 9. 2026-12-02：同Revision的Agent配置更新
+
+先增加真实AgentRunner流程回归：预写含SQL Server和MySQL的assignment.json，模拟Receiver返回同Revision、仅含SQL Server的配置。修复前实际失败于“same-revision capability filtering replaces cached MySQL targets”。
+
+配置同步改为比较Revision、Enabled、IntervalSeconds、License、SamplingVersion、DatabaseLogVersion及Targets.SequenceEqual。SqlTarget为record，按全部属性值比较；缓存仍先写.tmp，再原子替换，成功后更新内存配置。
+
+新增9项检查，验证同Revision的MySQL过滤会更新缓存、停止MySQL采集且上传批次不再包含该目标；反向能力扩展会加入MySQL；停用、周期、凭据引用及端点变更都会生效；值相同但对象实例不同的目标列表不会重复写缓存。测试使用模拟HTTP配置响应、持久化ACK和记录式采集器，不访问真实数据库。
+
+本次实际运行AgentChecks 32项、DiagnosisChecks 30项、MySqlChecks 48项、LayeredChecks 50项、FleetChecks 22项、LicenseChecks 37项，共219项，退出码均为0。Agent与MySqlDemo工具Release构建通过。隔离输出为.local/assignment-cache-fix-artifacts，汇总为.local/assignment-cache-fix-results.json。
+
+本次没有部署或重启运行中的Demo，不会改变既有旧版Agent二进制的行为；使用修复需更新Agent。无批次协议、数据库结构、认证或正式发行版本变更。按用户要求同步到用户Fork同一开发分支。

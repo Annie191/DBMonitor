@@ -27,6 +27,8 @@ flowchart LR
 
 新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。
 
+Agent同步配置不仅比较Revision，还比较启停、采样周期、许可、能力版本及目标record值列表。同一Revision下Receiver按能力增减MySQL目标，也会更新assignment.json和当前采集配置；等值目标列表不会重复写缓存。这项修复需要运行包含修复的Agent，不能改变已经部署的旧二进制本身的行为。
+
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 
 复用原来最多两目标并发、每目标串行、12 秒总采集预算、3 秒查询超时、5 秒连接超时、15 秒性能轮询、有界缓存和持久化确认。MySQL Demo 每轮执行五组固定只读查询，不使用 SQL Server 的日志/XEL采集任务。
