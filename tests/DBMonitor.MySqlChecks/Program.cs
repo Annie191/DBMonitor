@@ -104,8 +104,31 @@ var broken=Sample(0,sql:"No",lag:null);var badSignals=engine.Evaluate(new(1,Guid
 Check("MySQL does not evaluate SQL Server rules",!badSignals.Any(s=>s.RuleId is "database" or "ag_replica" or "write_latency"));
 Check("replication rule fires",badSignals.Single(s=>s.RuleId=="mysql_replication").Bad==true);
 Check("stopped SQL thread with NULL delay leaves lag rule UNKNOWN",badSignals.Single(s=>s.RuleId=="mysql_replication_lag").Bad is null);
+var retainedLagSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[Sample(0,sql:"No",lag:61)]),null,rules);
+Check("stopped SQL thread with retained lag has unknown detail for both rules",retainedLagSignals.Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=未知")&&!s.Detail.Contains("61")));
+Check("retained lag detail does not change independent rule decisions",retainedLagSignals.Single(s=>s.RuleId=="mysql_replication").Bad==true&&retainedLagSignals.Single(s=>s.RuleId=="mysql_replication_lag").Bad is null);
+var ioStoppedSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[Sample(0,io:"No",lag:61)]),null,rules);
+Check("stopped IO thread invalidates lag in both rule details",ioStoppedSignals.Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=未知")&&!s.Detail.Contains("61")));
+var erroredSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[errored]),null,rules);
+Check("replication error invalidates retained lag in both rule details",erroredSignals.Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=未知")&&!s.Detail.Contains("61")));
+foreach(var invalidLag in new object?[]{null,-1,double.NaN,double.PositiveInfinity,"not-a-number"}){
+ var sample=Sample(0);var row=sample.Queries.Single(q=>q.Name=="mysql_replication").Rows[0];row["Seconds_Behind_Source"]=invalidLag;
+ Check("invalid lag extraction and details agree: "+(invalidLag??"NULL"),MySqlMetrics.ObservedLag(row) is null&&engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[sample]),null,rules).Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=未知")));
+}
+var unavailableSamples=new[]{Sample(-181,lag:61),Sample(0,lag:61) with{Connected=false},Sample(0,lag:61) with{Queries=[new("mysql_replication","ok",null,Sample(0,lag:61).Queries.Single(q=>q.Name=="mysql_replication").Rows,now.AddMinutes(-10))]}};
+Check("stale disconnected or expired query details do not expose numeric lag",unavailableSamples.All(sample=>engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[sample]),null,rules).Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Bad is null&&s.Detail=="复制状态不可用。")));
 var delayedSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[Sample(0,lag:61)]),null,rules);
 Check("running threads with 61-second lag only trigger lag rule",delayedSignals.Single(s=>s.RuleId=="mysql_replication").Bad==false&&delayedSignals.Single(s=>s.RuleId=="mysql_replication_lag").Bad==true);
+Check("valid lag remains numeric in both rule details",delayedSignals.Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=61 秒")));
+var mixedDetails=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[mixed with{Queries=[mixedQuery with{Rows=[Sample(0,sql:"No",lag:61).Queries.Single(q=>q.Name=="mysql_replication").Rows[0],Sample(0,lag:62).Queries.Single(q=>q.Name=="mysql_replication").Rows[0]]}]}]),null,rules);
+Check("multi-channel details preserve valid lag and hide invalid lag independently",mixedDetails.Where(s=>s.RuleId is "mysql_replication" or "mysql_replication_lag").All(s=>s.Detail.Contains("延迟=未知")&&s.Detail.Contains("延迟=62 秒")&&!s.Detail.Contains("61")));
+var detailDirectory=Path.Combine(root,"lag-details");Directory.CreateDirectory(detailDirectory);
+var detailStore=new AlertStore(settings with{StateDirectory=detailDirectory},DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(detailDirectory,"keys"))));
+detailStore.Apply(retainedLagSignals,now,false);
+using(var db=detailStore.Open()){
+ var details=ControlStore.Rows(db,null,"SELECT detail FROM incidents WHERE rule_id='mysql_replication' UNION ALL SELECT detail FROM events WHERE kind='firing'");
+ Check("persisted incident and trigger event retain unknown lag detail",details.Count==2&&details.All(row=>row["detail"] is string detail&&detail.Contains("延迟=未知")&&!detail.Contains("61")));
+}
 var unknownLagSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[Sample(0,lag:null)]),null,rules);
 Check("running threads with NULL lag keep thread rule healthy and lag UNKNOWN",unknownLagSignals.Single(s=>s.RuleId=="mysql_replication").Bad==false&&unknownLagSignals.Single(s=>s.RuleId=="mysql_replication_lag").Bad is null);
 var independentDirectory=Path.Combine(root,"independent-rules");Directory.CreateDirectory(independentDirectory);

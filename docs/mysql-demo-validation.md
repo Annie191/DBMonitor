@@ -186,3 +186,13 @@ Portal的管理API提供capabilities，Agent列表、选择卡片及审批详情
 上述C#合计273项，连同两组浏览器/API合计335项，退出码均为0。真实接口检查创建一个停用、未绑定的临时Agent，验证无请求头、双引擎、心跳及回退写入，未认证声明不更新记录，MySQL无能力保存返回400且不改变配置；finally删除临时Agent并确认能力移除。其余额外代理和待审批对象仅注入浏览器内存响应，没有保存目标或改写真实Agent能力。截图位于.local/mysql-demo/agent-engines-*.png，已查看桌面列表和选择表单；手机宽度无页面整体横向溢出。
 
 本次重启本机Demo应用、自动增建能力表并保留旧配置/身份/许可/凭据/历史；MySQL数据库进程和数据未重建，最终I/O与SQL线程均Yes、延迟0秒、错误号0。首次Demo准备改为先保存停用目标，待真实Agent声明后启用；本次用合成控制库覆盖该规则并解析启动脚本，没有重新初始化整套MySQL环境。C#隔离输出与汇总位于.local/engine-capability-artifacts及.local/engine-capability-results.json。本次没有再次执行复制故障注入、真实SQL Server域环境或Windows服务安装验收；没有正式版本发布。
+
+## 13. 2026-12-02：复制告警详情使用有效延迟
+
+先增加AlertEngine回归并实际复现失败：I/O=Yes、SQL=No、延迟保留61时，详情仍显示61秒。随后新增MySqlMetrics.ObservedLag，只有线程明确正常、无复制错误且延迟为有限非负数时返回读数；ReplicationLagBad与两条复制规则详情均调用该函数。不可用目标/查询不再构造旧数值详情。正常线程的有效61秒仍展示，多通道逐一判断，不把一个异常通道的残留数值套用到另一个通道。
+
+MySqlChecks新增13项，达到69项。新增覆盖SQL/I/O线程停止、复制错误、NULL/负数/NaN/无穷/非数字、有效数值、多通道、目标断连/过期/查询过期，以及AlertStore中incident与firing事件实际落库的详情。线程停止且保留61时，线程规则true、延迟规则null不变，两条详情显示“延迟=未知”。既有触发与恢复连续计数检查继续通过。
+
+本次实际运行MySqlChecks 69项、AlertChecks 40项、FleetChecks 22项、LayeredChecks 50项，共181项全部通过，退出码0；Portal Release隔离构建零警告、零错误。输出位于.local/observed-lag-artifacts，结果汇总.local/observed-lag-results.json，修改前失败记录.local/observed-lag-before.log。
+
+本次使用合成快照和临时SQLite，没有真实复制故障注入或重新执行浏览器验收。尝试更新本地Portal的命令被自动审批拒绝，仅返回“blocked by policy”；命令未执行，运行中的Portal、Agent和Receiver未重启，仍未部署本次修复。源代码按用户授权同步开发分支；历史告警不批量改写，无协议、存储或正式版本变化。

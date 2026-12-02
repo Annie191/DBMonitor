@@ -58,6 +58,8 @@ Agent同步配置不仅比较Revision，还比较启停、采样周期、许可�
 
 SQL Server继续使用原SqlCollector和域服务身份。MySQL专属规则不会评估SQL Server，SQL Server专属规则不会评估MySQL。现有SQL Server告警配置、历史和用户数据不重置。
 
+后端延迟规则和复制告警详情统一使用MySqlMetrics.ObservedLag提取有效读数。例如SQL线程No但Seconds_Behind_Source仍为61时，线程规则异常、延迟规则UNKNOWN，两条规则详情都显示“延迟=未知”；线程正常且无复制错误时仍显示有效的“延迟=61 秒”。详情同时遵循目标/查询可用性，断连或过期不会展示残留延迟。已有历史事件按当时观测保留，不批量改写；新详情需运行包含本次修复的Portal。
+
 Portal演示入口：
 
 - 「接入配置 → 接入管理」选择数据库类型后，表单会切换认证、权限、端口及初始数据库说明。SQL Server使用域服务身份；MySQL使用每台Agent本机的凭据引用与TLS，不在Portal填写数据库密码。

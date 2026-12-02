@@ -100,15 +100,7 @@ public static class MySqlMetrics
         bool unknown = false;
         foreach (var row in rows)
         {
-            // A stopped/failed thread cannot supply a trustworthy lag observation,
-            // even when the server retains a numeric Seconds_Behind_Source value.
-            if (ThreadStateBad(row) != false)
-            {
-                unknown = true;
-                continue;
-            }
-
-            var delay = Number(row, "Seconds_Behind_Source");
+            var delay = ObservedLag(row);
             if (delay is null)
             {
                 unknown = true;
@@ -119,6 +111,13 @@ public static class MySqlMetrics
             }
         }
         return unknown ? null : false;
+    }
+
+    public static double? ObservedLag(Dictionary<string, object?> row)
+    {
+        // A stopped/failed thread cannot supply a trustworthy lag observation,
+        // even when the server retains a numeric Seconds_Behind_Source value.
+        return ThreadStateBad(row) == false ? Number(row, "Seconds_Behind_Source") : null;
     }
 
     static bool? ThreadStateBad(Dictionary<string, object?> row)
