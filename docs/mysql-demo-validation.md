@@ -196,3 +196,25 @@ MySqlChecks新增13项，达到69项。新增覆盖SQL/I/O线程停止、复制�
 本次实际运行MySqlChecks 69项、AlertChecks 40项、FleetChecks 22项、LayeredChecks 50项，共181项全部通过，退出码0；Portal Release隔离构建零警告、零错误。输出位于.local/observed-lag-artifacts，结果汇总.local/observed-lag-results.json，修改前失败记录.local/observed-lag-before.log。
 
 本次使用合成快照和临时SQLite，没有真实复制故障注入或重新执行浏览器验收。尝试更新本地Portal的命令被自动审批拒绝，仅返回“blocked by policy”；命令未执行，运行中的Portal、Agent和Receiver未重启，仍未部署本次修复。源代码按用户授权同步开发分支；历史告警不批量改写，无协议、存储或正式版本变化。
+
+## 14. 2026-12-02：服务端活动告警展示与最新组件真实复制故障验收
+
+本次按用户要求实际停止并保留本地Demo状态，重新构建并启动最新Agent、Receiver、Portal与MySqlDemo工具（四项目Release均零警告、零错误），成功部署前一节未部署的ObservedLag修复及本次前端修改。没有重新初始化数据库、轮换身份或重置许可；测试只在现有演示表提交一次探针增量，保留配置与历史。第13节自动审批拒绝记录描述当时事实，本次已成功更新并实测。
+
+Overview补充按alerts.read范围过滤的activeChecks，返回全部未恢复告警的最小标识/规则/级别/时间字段，不包含SQL、证据或自由文本详情；保留原每目标一条attention摘要。首页与当前检查合并MySQL线程及延迟活动记录，对线程采样问题按目标/规则去重；MySQL范围也提供当前检查和首页关注卡片。前端没有新增延迟阈值判断，恢复由服务端决定。MySQL告警跳转保持引擎，未知/旧版Server/读取失败有明确覆盖说明。
+
+真实执行check_mysql_replication_live.py，20项全部通过，时间为2026-12-02 15:38:46至15:42:16（Asia/Shanghai）：
+
+| 场景 | 真实采样与结果 |
+|---|---|
+| 正常基线 | I/O=Yes、SQL=Yes、延迟0秒；两条复制规则均无活动告警 |
+| STOP REPLICA SQL_THREAD | 15:38:57与15:39:12两个不同采样中SQL=No、延迟NULL；线程incident触发且详情“延迟=未知”，没有创建延迟incident；前端线程记录不重复 |
+| START REPLICA SQL_THREAD后线程恢复 | 15:39:27.050162第一个健康采样GoodCount=1，incident仍活动；15:39:42.0651554第二个独立健康采样才产生resolved事件 |
+| 真实延迟 | 短时锁住副本dbmonitor_demo.probe并在主库提交一次探针更新；两线程保持Yes，15:40:57延迟67秒、15:41:12延迟82秒，超过现有60秒阈值的连续两个采样触发延迟incident，未触发线程告警 |
+| 前端活动记录 | 当前检查和MySQL首页实际显示服务端延迟incident；截图同时记录82秒有效读数，无浏览器阈值复算 |
+| 已有延迟告警遇到UNKNOWN | 释放表锁后再次停止SQL线程，15:41:27与15:41:42两个NULL延迟采样将GoodCount/BadCount归零，原延迟incident保持活动，没有误恢复 |
+| 延迟告警恢复 | 再次启动SQL线程；15:41:57.0942574第一个健康采样仍活动，15:42:12.1039792第二个不同采样才恢复。两条规则最终均无活动告警，线程Yes/Yes、延迟0、错误号0 |
+
+真实测试从运行中的Portal读取快照/API，并以只读SQLite核对conditions.LastSample、GoodCount与incident状态，不构造采样或直接写入告警数据库。真实输出.local/mysql-demo/replication-live-validation.json保存逐次观测、两次恢复的原始时间戳、规则配置及实际Agent/Receiver/Portal二进制SHA256。截图live-thread-stopped.png、live-lag-active.png、live-lag-homepage.png保存在同一忽略目录；已查看延迟活动页和首页截图。专用表锁已释放，SQL线程已恢复，没有修改阈值或外发通知配置。
+
+补充验证：OverviewChecks 17项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项、FleetChecks 22项，共173项通过；浏览器活动清单夹具11项、既有Portal回归34项通过。连同真实MySQL故障20项，本次共238项，退出码均为0。三份修改的JavaScript语法检查通过。C#隔离输出.local/live-replication-artifacts，结果汇总.local/live-replication-results.json。夹具结果与真实故障结果分别记录，不将历史检查重复计入本次。验证范围仍为本地Windows控制台Agent/MySQL 8.4.7，不包含SQL Server域环境、Ubuntu实机或正式Windows服务安装验收；无正式版本发布。

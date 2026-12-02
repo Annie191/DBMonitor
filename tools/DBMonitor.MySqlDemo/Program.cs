@@ -96,6 +96,23 @@ if(command=="configure-mysql"){
 if(command is "stop-sql" or "resume-sql"){
  await using var replica=await Open(23307);await Run(replica,command=="stop-sql"?"STOP REPLICA SQL_THREAD":"START REPLICA SQL_THREAD");Console.WriteLine(command+" on isolated localhost:23307 only.");return;
 }
+if(command=="hold-replica-lock"){
+ if(args.Length!=2||!Guid.TryParseExact(args[1],"N",out _))throw new ArgumentException("A unique local lock lease is required.");
+ var ready=FileAt("lock-"+args[1]+".ready");var release=FileAt("lock-"+args[1]+".release");
+ await using var replica=await Open(23307);
+ await Run(replica,"LOCK TABLES dbmonitor_demo.probe READ;");
+ try{
+  await using var primary=await Open(23306);
+  await Run(primary,"UPDATE dbmonitor_demo.probe SET value=value+1 WHERE id=1;");
+  File.WriteAllText(ready,"Replica read lock held; primary probe update committed.");
+  var deadline=DateTimeOffset.UtcNow.AddMinutes(3);
+  while(!File.Exists(release)&&DateTimeOffset.UtcNow<deadline)await Task.Delay(250);
+ }finally{
+  await Run(replica,"UNLOCK TABLES;");
+  File.Delete(ready);File.Delete(release);
+ }
+ Console.WriteLine("Released isolated replica probe lock.");return;
+}
 if(command=="shutdown-mysql"){
  foreach(var port in new[]{23307,23306}){try{await using var db=await Open(port);await Run(db,"SHUTDOWN;");}catch(MySqlException e) when(e.Number==0){}}
  Console.WriteLine("Lab MySQL shutdown requested.");return;

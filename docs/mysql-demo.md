@@ -67,6 +67,8 @@ Portal演示入口：
 - 「集群与复制」分别展示每个通道的线程状态和延迟观测；线程停止、复制错误、过期或延迟无效时显示未知。数字延迟只是有效读数，是否产生“复制延迟偏高”事件由独立告警规则的阈值和连续次数决定。
 - 「告警中心 → 告警规则」中，MySQL复制线程异常使用固定状态判断，复制延迟偏高可编辑秒数阈值。Oracle仍处于规划阶段。
 
+首页“需要关注的实例”和“当前检查结果”合并当前采样与服务端未恢复的MySQL复制告警，包含线程及延迟两条规则，不在浏览器重算阈值。服务端Overview提供按权限过滤的activeChecks完整清单；即使同一目标另有更严重告警，延迟告警也不会被代表记录遮住。第一次健康采样后，未恢复告警仍展示；服务端确认恢复后才移除。告警读取失败/过期或旧Server缺少清单时显示覆盖说明，前端不把读取失败当作恢复。
+
 ## 3. 凭据与最小权限
 
 Portal只保存地址、类型和引用名，Assignment与assignment.json均没有数据库密码。每台绑定Agent必须单独配置同名引用。
@@ -156,6 +158,10 @@ python tests/check_mysql_demo.py
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
 
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
+
+最新真实复制故障验收使用`python tests/check_mysql_replication_live.py`：先确认正常，再停止SQL线程核对线程告警与延迟UNKNOWN，恢复后检查第一个健康采样仍未恢复、第二个独立健康采样才恢复。随后用副本测试表的短时读锁阻塞一次主库探针写入，制造实际延迟并验证服务端延迟告警、首页和当前检查展示；再核对延迟UNKNOWN不会恢复已有告警，最终用两次健康采样恢复。仅操作固定localhost:23306/23307及dbmonitor_demo.probe，阈值不变；锁最多三分钟且连接结束会释放，线程在finally恢复。不得用于其他环境。明细和二进制SHA256保存到忽略目录`.local/mysql-demo/replication-live-validation.json`。
+
+`python tests/check_mysql_active_checks.py`是单独的浏览器响应夹具回归，覆盖两条活动告警同时展示、权限、恢复移除及旧Server提示，不做真实故障；它的结果不计作真实MySQL注入证据。
 
 ## 6. 可选Docker实验环境
 

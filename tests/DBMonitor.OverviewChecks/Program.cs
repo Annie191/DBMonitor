@@ -36,5 +36,17 @@ Check("empty permission scope has no target records",Overview([]).GetProperty("a
 Check("existing counts still agree with active incidents",all.GetProperty("counts").GetProperty("active").GetInt32()==73);
 using(var db=store.Open()){using var cmd=db.CreateCommand();cmd.CommandText="UPDATE incidents SET resolved_at=$time WHERE target_id='node-a'";cmd.Parameters.AddWithValue("$time",now.ToString("O"));cmd.ExecuteNonQuery();}
 Check("fully recovered target disappears on next read",Overview().GetProperty("attention").EnumerateArray().All(r=>r.GetProperty("target_id").GetString()!="node-a"));
+var threadId=Add("mysql","critical",1);var lagId=Add("mysql","warning",1);var oldActiveId=Add("old-active","warning",45);
+using(var db=store.Open()){
+ using var cmd=db.CreateCommand();cmd.CommandText="UPDATE incidents SET rule_id='mysql_replication',title='MySQL replication threads' WHERE id=$thread; UPDATE incidents SET rule_id='mysql_replication_lag',title='MySQL replication lag' WHERE id=$lag";
+ cmd.Parameters.AddWithValue("$thread",threadId);cmd.Parameters.AddWithValue("$lag",lagId);cmd.ExecuteNonQuery();
+}
+var activeChecks=Overview(["mysql"]).GetProperty("activeChecks").EnumerateArray().ToList();
+Check("complete active checks include thread and lag for the same target",activeChecks.Count==2&&activeChecks.Any(r=>r.GetProperty("rule_id").GetString()=="mysql_replication")&&activeChecks.Any(r=>r.GetProperty("rule_id").GetString()=="mysql_replication_lag"));
+Check("active checks exclude freeform SQL and incident detail",activeChecks.All(r=>!r.TryGetProperty("detail",out _)&&!r.TryGetProperty("evidence",out _)));
+Check("active checks obey target scope",Overview(["node-b"]).GetProperty("activeChecks").EnumerateArray().All(r=>r.GetProperty("target_id").GetString()=="node-b")&&Overview([]).GetProperty("activeChecks").GetArrayLength()==0);
+Check("active checks have no recent month or pagination cutoff",Overview().GetProperty("activeChecks").GetArrayLength()>50&&Overview().GetProperty("activeChecks").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==oldActiveId)&&Overview().GetProperty("activeChecks").EnumerateArray().Any(r=>r.GetProperty("target_id").GetString()=="many-69"));
+using(var db=store.Open()){using var cmd=db.CreateCommand();cmd.CommandText="UPDATE incidents SET resolved_at=$now WHERE id=$lag";cmd.Parameters.AddWithValue("$now",now.ToString("O"));cmd.Parameters.AddWithValue("$lag",lagId);cmd.ExecuteNonQuery();}
+Check("resolved lag disappears without hiding active thread",Overview(["mysql"]).GetProperty("activeChecks").GetArrayLength()==1&&Overview(["mysql"]).GetProperty("activeChecks")[0].GetProperty("id").GetString()==threadId);
 File.WriteAllText(Path.Combine(root,"results.json"),JsonSerializer.Serialize(new{passed=checks.Count,checks}));
 Console.WriteLine($"{checks.Count} overview checks passed. {root}");

@@ -23,7 +23,8 @@ public sealed partial class AlertStore
         return new { retentionDays=RetentionDays,coverageStart=Meta("coverage_start"),engineTick=Meta("engine_tick"),engineError=Meta("engine_error"),smsAdapter="https-gateway",
             configuredTargets=portalSettings.ActiveTargets.Where(t=>allowedTargets is null||allowedTargets.Contains(t.Id)),
             counts=Read(db,null,"SELECT COUNT(*) total,SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END) active,SUM(CASE WHEN resolved_at IS NULL AND severity='critical' THEN 1 ELSE 0 END) critical FROM incidents"+scope,("$allowed",allowed)).Single(),
-            targets=Read(db,null,"SELECT DISTINCT target_id,target_name FROM incidents"+scope+" ORDER BY target_name",("$allowed",allowed)),attention };
+            targets=Read(db,null,"SELECT DISTINCT target_id,target_name FROM incidents"+scope+" ORDER BY target_name",("$allowed",allowed)),attention,
+            activeChecks=Read(db,null,"SELECT id,target_id,title,rule_id,severity,first_seen,triggered_at,last_seen FROM incidents WHERE resolved_at IS NULL AND ($allowed IS NULL OR target_id IN(SELECT value FROM json_each($allowed))) ORDER BY CASE WHEN severity='critical' THEN 0 ELSE 1 END,first_seen,id",("$allowed",allowed)) };
     }
     public object Search(DateTimeOffset from, DateTimeOffset to, string? status, string? severity, string? target, string? rule, string? search, int page,string[]? allowedTargets=null)
     {

@@ -53,11 +53,11 @@ const MySqlUI = (() => {
 
  function render() {
   if (state.page === 'topology') return topology();
-  if (state.page === 'alerts') return objects() + topology();
+  if (state.page === 'alerts') return alerts() + objects() + topology();
   if (state.page === 'collectors') return collectors();
   const t = list().find(t => t.id === state.target) ?? list()[0];
   if (state.page === 'performance') return card(`${esc(t?.name ?? 'MySQL')} · 性能`, historyControls() + '<div class="data-note">QPS = ΔQueries / 实际秒数。重启、来源切换、计数器重置和采样缺口会中断曲线。</div>') + `<div class="grid-equal">${['qps', 'connections', 'threadsRunning'].map(performanceCard).join('')}</div>`;
-  return (state.page === 'overview' ? engineCards() : '') + objects() + topology() + (state.page === 'inventory' ? card('可见 schema', table(['名称', '字符集', '排序规则'], rows(t, 'mysql_databases').map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.character_set)}</td><td>${esc(row.collation_name)}</td></tr>`).join(''))) : '');
+  return (state.page === 'overview' ? engineCards() + AttentionUI.render() : '') + objects() + topology() + (state.page === 'inventory' ? card('可见 schema', table(['名称', '字符集', '排序规则'], rows(t, 'mysql_databases').map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.character_set)}</td><td>${esc(row.collation_name)}</td></tr>`).join(''))) : '');
  }
  return {render, topology, status, threadStatus, lagObservation};
 })();

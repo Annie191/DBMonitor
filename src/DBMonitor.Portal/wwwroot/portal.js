@@ -65,11 +65,18 @@ function issues() {
   const [label,type]=health(t);
   if(type==='unknown'||!t.connected){add({name:t.name,title:label,detail:type==='unknown'?'当前状态无法确定，请检查采集时间和链路。':`数据库连接未成功，错误号 ${t.errorNumber ?? '未知'}。`,type});continue;}
   for(const q of t.queries ?? [])if(q.status!=='ok')add({name:t.name,title:`${queryNames[q.name]??q.name}采集失败`,detail:`状态 ${q.status} · 错误号 ${q.errorNumber ?? '未知'}`,type:'warn'});
-  if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')add({name:t.name,title:'MySQL 复制线程异常',detail:'复制线程停止或返回错误；延迟观测单独判断，请查看集群与复制。',type:'bad'});
+  if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')add({name:t.name,title:'MySQL 复制线程异常',ruleId:'mysql_replication',detail:'复制线程停止或返回错误；延迟观测单独判断，请查看集群与复制。',type:'bad'});
   for(const replica of rows(t,'ag_replicas').filter(r=>r.is_local===true))if(replica.synchronization_health_desc!=='HEALTHY'||replica.connected_state_desc!=='CONNECTED')add({name:t.name,title:'AG 副本状态异常',detail:`${replica.ag_name??'未知 AG'} · ${replica.synchronization_health_desc ?? '未知'} / ${replica.connected_state_desc ?? '未知'}`,type:'bad'});
   for(const r of rows(t,'ag_databases').filter(r=>r.is_local&&(r.is_suspended||r.synchronization_health_desc!=='HEALTHY')))add({name:t.name,title:`${r.database_name} 同步需关注`,detail:`${r.synchronization_state_desc ?? '未知'}${r.is_suspended?' · 已挂起':''}`,type:'warn'});
   const blocking=rows(t,'blocking').filter(r=>Number(r.blocking_session_id)>0);
   if(blocking.length)add({name:t.name,title:`${blocking.length} 个请求正在等待阻塞解除`,detail:'当前采样观察到阻塞，查看性能页中的活动请求。',type:'warn'});
+ }
+ for(const incident of AttentionUI.activeChecks()){
+  const target=targets().find(t=>t.id===incident.target_id&&t.databaseType==='mysql');
+  if(!target||!['mysql_replication','mysql_replication_lag'].includes(incident.rule_id))continue;
+  const index=found.findIndex(problem=>problem.targetId===target.id&&problem.ruleId===incident.rule_id);
+  const problem={targetId:target.id,name:target.name,title:incident.title,ruleId:incident.rule_id,incidentId:incident.id,type:incident.severity==='critical'?'bad':'warn',detail:`服务端未恢复告警 · 触发于 ${date(incident.triggered_at)}；查看告警中心了解详情。`};
+  if(index>=0)found[index]=problem;else found.push(problem);
  }
  return found;
 }
@@ -121,7 +128,7 @@ function performanceCard(metric) {
 }
 function overview() {
  const list=instances(),problems=issues(),clusters=ClusterUI.build();
- return engineCards()+`<div class="kpis">${kpi('DB 实例正常',`${list.filter(t=>health(t)[1]==='ok').length}<small> / ${list.length}</small>`,'包括主副本与辅助副本','teal')}${kpi('高可用集群',clusters.groups.length,clusters.unidentified.length?'另有实例待确认 AG 归属':'按环境 + AG 唯一标识汇总')}${kpi('当前检查问题',problems.length,'基于本次有效采样',problems.length?'orange':'')}${kpi('最近接收',state.data?.receivedAt?clock(state.data.receivedAt):'—','Windows → HTTPS → Ubuntu')}</div>`+
+ return engineCards()+`<div class="kpis">${kpi('DB 实例正常',`${list.filter(t=>health(t)[1]==='ok').length}<small> / ${list.length}</small>`,'包括主副本与辅助副本','teal')}${kpi('高可用集群',clusters.groups.length,clusters.unidentified.length?'另有实例待确认 AG 归属':'按环境 + AG 唯一标识汇总')}${kpi('当前检查问题',problems.length,'当前采样与服务端未恢复告警',problems.length?'orange':'')}${kpi('最近接收',state.data?.receivedAt?clock(state.data.receivedAt):'—','Agent → HTTPS → Receiver')}</div>`+
  `<div class="grid-main">${AttentionUI.render()}${ClusterUI.compact()}</div>`+
  card('实例与连接入口',targetTable(),'<button class="link-button" data-page="inventory">查看数据库 →</button>');
 }
@@ -145,11 +152,11 @@ function capacityTable(t) {
   return `<tr><td><strong>${esc(r.volume_mount_point||'未提供')}</strong><span class="subtext">${esc(r.logical_volume_name||r.file_system_type||'')}</span></td><td>${ok?fmt(r.total_bytes/1073741824,2)+' GiB':'—'}</td><td>${ok?fmt(r.available_bytes/1073741824,2)+' GiB':'—'}</td><td>${percent===null?'未知':fmt(percent,2)+'%'}</td><td>${fmt(r.database_file_count)}</td></tr>`;
  }).join(''))+'<div class="data-note">显示 SQL 数据、日志及 tempdb 文件所在卷的实际可用空间，按卷去重；不代表数据库文件内部空闲页。趋势取每次采样的最低剩余比例。缺失数据表示未知；容量告警阈值在告警规则中配置。</div>');
 }
-function problemRows(list) {return list.map(p=>`<div class="event"><span class="dot ${p.type}"></span><div><strong>${esc(p.title)}</strong><p>${esc(p.name)} · ${esc(p.detail)}</p></div><span class="tail">${badge(p.type==='bad'?'异常':p.type==='unknown'?'未知':'关注',p.type)}</span></div>`).join('');}
+function problemRows(list) {return list.map(p=>`<div class="event" data-check-rule="${esc(p.ruleId??'')}" data-check-incident="${esc(p.incidentId??'')}"><span class="dot ${p.type}"></span><div><strong>${esc(p.title)}</strong><p>${esc(p.name)} · ${esc(p.detail)}</p></div><span class="tail">${badge(p.type==='bad'?'异常':p.type==='unknown'?'未知':'关注',p.type)}</span></div>`).join('');}
 function alerts() {
  const list=issues();
- return `<div class="callout">此页反映当前采样。持久化告警、确认、历史和通知结果请到「告警中心」查看；邮件和短信通道在「通知配置」中设置。</div>`+
- `<div class="kpis">${kpi('当前问题',list.length,'包含连接、查询和集群异常')}${kpi('连接异常',targets().filter(t=>t.observedAt&&!t.connected&&age(t)<=180).length,'仅统计新鲜采样')}${kpi('数据状态未知',targets().filter(t=>health(t)[1]==='unknown').length,'过期、缺失或时钟偏差')}${kpi('查询失败',targets().reduce((n,t)=>n+(t.queries??[]).filter(q=>q.status!=='ok').length,0),'基于最近批次')}</div>`+
+ return `<div class="callout">${esc(AttentionUI.checkNotice())} 告警详情、确认、历史和通知结果请到「告警中心」查看。</div>`+
+ `<div class="kpis">${kpi('当前问题',list.length,'包含采样问题和未恢复复制告警')}${kpi('连接异常',targets().filter(t=>t.observedAt&&!t.connected&&age(t)<=180).length,'仅统计新鲜采样')}${kpi('数据状态未知',targets().filter(t=>health(t)[1]==='unknown').length,'过期、缺失或时钟偏差')}${kpi('查询失败',targets().reduce((n,t)=>n+(t.queries??[]).filter(q=>q.status!=='ok').length,0),'基于最近批次')}</div>`+
  card('当前检查结果',list.length?problemRows(list):'<div class="health-message"><div class="health-ring">✓</div><div><h3>当前检查未发现异常</h3><p>采集数据新鲜，实例与同步状态正常。</p></div></div>');
 }
 function collectors() {
