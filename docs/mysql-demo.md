@@ -173,6 +173,8 @@ python tests/check_mysql_demo.py
 
 `python tests/check_target_engine_form.py`验证已有SQL Server/MySQL实例的类型锁定、禁用控件的提交载荷、编辑草稿返回、新增类型切换及版本提示。该脚本加载工作区JavaScript并拦截目标保存请求，提交只返回浏览器合成配置，不改写运行环境中的实例或凭据；依赖同一套本地Demo、Playwright和Edge。
 
+`python tests/check_portal_modules_live.py`直接访问已部署Portal的真实读取API和全部主要页面，包括备份、告警/通知、接入/诊断、权限、账号/许可及登录退出；不注入静态文件或接口响应，不保存配置或发送通知。2026-12-03整体部署后的906项检查及真实复制故障重测见[全模块验证报告](full-validation-2026-12-03.md)，其中24项Linux专用检查因环境不足单独标记跳过。
+
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
 
 旧二进制缓存行为回归使用`.local/dotnet/dotnet.exe run --project tests/DBMonitor.LegacyRollbackChecks -c Release`。它单独编译初始源码提交6bbf68e中未改动的AgentRunner与Models，校验哈希及原始依赖，使用同一数据目录复用新版Assignment；SQL执行和HTTP响应使用夹具，不访问数据库或假称验证历史安装介质。负例复现同Revision/离线保留MySQL缓存，正例确认能力变化后的Revision能使真正旧Runner替换缓存。

@@ -288,3 +288,13 @@ OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一M
 本次实际运行check_target_engine_form.py 16项、check_mysql_portal_polish.py 34项、MySqlChecks 71项，共121项通过，退出码均为0；management.js与portal.js的Node语法检查通过。两份浏览器脚本均加载工作区JavaScript；新表单测试使用合成目标及代理，并拦截保存请求返回合成配置，没有向运行环境保存实例。已查看.local/mysql-demo/locked-mysql-engine-form.png，确认禁用类型、原连接参数及两项提示显示正常。
 
 修复前记录.local/target-engine-before.log，浏览器日志.local/target-engine-check_target_engine_form.py.log和.local/target-engine-check_mysql_portal_polish.py.log，C#日志.local/target-engine-MySql.log，隔离编译输出.local/target-engine-artifacts。本轮未部署或重启本机Demo、执行真实复制故障或制作正式安装包；更新Portal静态资源后生效。未改变数据库支持实现、协议、存储结构及正式版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 21. 2026-12-03：最新部署后的全模块回归及真实故障重测
+
+按用户要求整体部署产品代码4dd5252后，重新运行19套模块回归661项、Windows升级/卸载隔离35项、真实链路10项、浏览器及真实故障200项，共906项全部通过，退出码0；另有24项Linux专用卸载检查因本机没有可用Linux发行版而跳过，不计通过。新增check_portal_modules_live.py直接检查部署后的各模块页面、20个读取API、账号许可及登录退出，48项通过。
+
+实际停止/恢复SQL线程、制造68秒及83秒延迟，确认线程与延迟告警独立、UNKNOWN不恢复活动延迟事件，并对线程/延迟分别验证第一次健康采样保留、第二次独立健康采样恢复。当前I/O和SQL均Yes、延迟0、复制错误号0，两条告警已恢复；锁助手已退出。
+
+Agent、Receiver、Portal、Demo重新构建并启动；实际提供的24个Portal静态文件与源码一致，部署DLL哈希与故障记录一致。配置、身份、凭据、许可安装密钥、目标绑定及历史保留。全部工具构建、各语言脚本语法检查通过。真实SQL Server域环境、Windows服务和Linux/Docker实机范围仍未验收，没有正式版本发布。
+
+完整模块数量、实机时间戳、合成与真实数据范围及证据路径见[本轮全模块验证报告](full-validation-2026-12-03.md)。本轮日志和备份保存在.local/full-validation-20261203；不再将前述各节“未部署”的历史状态误认为当前状态。
