@@ -4,7 +4,7 @@ const ManagementUI=(()=>{
  let filters={component:'',level:'',collector:'',target:'',search:'',days:'1',page:1};
  const owns=page=>['management','diagnostics'].includes(page);
  const input=(name,label,value='',type='text',extra='')=>`<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
- const select=(name,label,options,value)=>`<label>${esc(label)}<select name="${name}">${options.map(([v,n])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
+ const select=(name,label,options,value,disabled=false)=>`<label>${esc(label)}<select name="${name}" ${disabled?'disabled':''}>${options.map(([v,n])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
  const check=(name,label,value)=>`<label class="mg-check"><input type="checkbox" name="${name}" ${value?'checked':''}>${esc(label)}</label>`;
  const collectors=()=>data?.configuration?.collectors??[];
  const targets=()=>data?.configuration?.targets??[];
@@ -69,12 +69,12 @@ const ManagementUI=(()=>{
     ${input('id','监控标识（英文）',t.id,'text',idRule+' placeholder="例如：erp-db-03" '+(existing?'readonly':''))}
     ${input('environment','所属系统 / 环境',t.environment??'','text','required maxlength="120" list="targetEnvironments" placeholder="例如：ERP 生产环境"')}
     <datalist id="targetEnvironments">${[...new Set(targets().map(t=>t.environment))].map(e=>`<option value="${esc(e)}"></option>`).join('')}</datalist>
-    ${select('databaseType','数据库类型',[['sqlserver','SQL Server'],['mysql','MySQL 8.0.22+ / 8.4 Demo']],t.databaseType??'sqlserver')}
+    ${select('databaseType','数据库类型',[['sqlserver','SQL Server'],['mysql','MySQL 8.x（8.0.22+，主要验证 8.4）']],t.databaseType??'sqlserver',existing)}
     ${select('kind','监控类型',t.databaseType==='mysql'?[['instance','MySQL 实例']]:[['instance','SQL Server 实例 · 数据库及性能'],['listener','Always On Listener · 入口连通性']],kind)}
     ${t.databaseType==='mysql'?input('credentialRef','Agent 本机凭据引用',t.credentialRef,'text','required pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}" maxlength="80"')+'<p class="data-note">在每台负责采集的 Agent 本机配置同名凭据。密码不填写到 Portal；连接强制验证 TLS 证书。</p>':''}
     ${input('host',mysql?'MySQL 实例地址（DNS / IP）':'实例或 Listener 地址（DNS / IP）',t.host,'text','required placeholder="例如：db03.example.com 或 192.0.2.30"')}
     ${input('port','数据库连接端口',t.port??(t.databaseType==='mysql'?3306:1433),'number','required min="1" max="65535"')}
-   </div><p id="target-kind-help" class="mg-step-note">${targetKindHelp(t)}</p><p id="target-auth-help" class="mg-step-note">${mysql?'认证方式：MySQL 只读监控账户，由 Agent 本机凭据引用提供用户名和密码；连接使用 TLS VerifyFull。':'认证方式：Windows 集成身份验证，使用 Agent 的 Windows 域服务账户连接 SQL Server。'}</p></section>
+   </div>${existing?'<p id="target-database-type-help" class="mg-step-note">已有实例的数据库类型不可更改；如需更换，请创建新监控标识。</p>':''}${mysql?'<p id="target-mysql-version-help" class="mg-step-note">MySQL 8.x（8.0.22+，主要验证 8.4）。MySQL 9.x 和 MariaDB 不在支持范围。</p>':''}<p id="target-kind-help" class="mg-step-note">${targetKindHelp(t)}</p><p id="target-auth-help" class="mg-step-note">${mysql?'认证方式：MySQL 只读监控账户，由 Agent 本机凭据引用提供用户名和密码；连接使用 TLS VerifyFull。':'认证方式：Windows 集成身份验证，使用 Agent 的 Windows 域服务账户连接 SQL Server。'}</p></section>
    <section class="mg-step"><div class="mg-step-heading"><span class="mg-step-number">2</span><div><h3>选择负责采集的代理</h3><p>代理负责连接上面的地址、采集指标并上报。可选择 1–4 个，建议选择 2 个以便备用接管。</p></div></div>
     <div id="target-agent-help" class="mg-agent-explainer">这里列出平台已注册的 <strong>${collectors().length}</strong> 个代理。${mysql?'请选择支持 MySQL 的新版 Agent，确认能访问数据库端口；在每台所选 Agent 上配置同名本机凭据、受信任的 CA 和匹配实例地址的服务器证书。':'代理可以通过网络监控其他 SQL Server；请确认所选代理能访问该地址，且其域服务账户具有监控权限。'}</div>
     <fieldset class="mg-agent-fieldset"><legend>选择现有代理</legend><div class="mg-agent-options">${agentChoices(t)}</div></fieldset>
@@ -86,7 +86,16 @@ const ManagementUI=(()=>{
   </form>`);
  }
  function targetKindHelp(t){return t.databaseType==='mysql'?'采集实例身份、全局状态、实例参数、经典复制与数据库清单五组查询；未配置复制通道的实例仍可监控。':t.kind==='listener'?'Listener 用于检查入口连通性及实际连接到的节点。查看性能时还需添加各副本实例。':'实例监控包含数据库状态、性能指标及可用的 Always On 信息。';}
- function readTarget(form){const v=new FormData(form),s=k=>String(v.get(k)??'').trim();return {id:s('id'),name:s('name'),environment:s('environment'),host:s('host'),port:s('port'),database:s('database'),kind:s('kind'),databaseType:s('databaseType')||'sqlserver',credentialRef:s('databaseType')==='mysql'?s('credentialRef'):null,trustServerCertificate:s('databaseType')==='mysql'?false:v.has('trustServerCertificate'),enabled:v.has('enabled'),collectors:collectors().filter(c=>v.has('collector:'+c.id)).map(c=>c.id),preferredCollector:s('preferredCollector')};}
+ function readTarget(form){
+  const v=new FormData(form),s=k=>String(v.get(k)??'').trim();
+  // Disabled controls are absent from FormData. Existing targets retain the
+  // original engine, including credential/TLS handling and saved drafts.
+  const databaseType=editing?.existing===true?(editing.value.databaseType??'sqlserver'):(s('databaseType')||'sqlserver');
+  return {id:s('id'),name:s('name'),environment:s('environment'),host:s('host'),port:s('port'),database:s('database'),kind:s('kind'),databaseType,
+   credentialRef:databaseType==='mysql'?s('credentialRef'):null,
+   trustServerCertificate:databaseType==='mysql'?false:v.has('trustServerCertificate'),enabled:v.has('enabled'),
+   collectors:collectors().filter(c=>v.has('collector:'+c.id)).map(c=>c.id),preferredCollector:s('preferredCollector')};
+ }
  function updateAssignment(){
   const form=document.getElementById('targetForm');if(!form)return;
   const selected=collectors().filter(c=>form.elements.namedItem('collector:'+c.id)?.checked),preference=form.elements.namedItem('preferredCollector'),old=preference.value;
@@ -144,7 +153,7 @@ const ManagementUI=(()=>{
    data.configuration=result.configuration;editing=null;if(!secret)await load('management',true);render(true);
   }catch(e){error=e.message;form.insertAdjacentHTML('afterbegin',`<div class="callout" role="alert">${esc(error)}</div>`);button.disabled=false;}
  });
- document.addEventListener('change',event=>{if(!event.target.closest('#targetForm'))return;if(event.target.name==='databaseType'){const t=readTarget(document.getElementById('targetForm'));t.port=t.databaseType==='mysql'?'3306':'1433';t.database=t.databaseType==='mysql'?'information_schema':'master';t.kind='instance';t.trustServerCertificate=false;editing.value=t;render(true);return;}if(event.target.name.startsWith('collector:')||event.target.name==='preferredCollector'||event.target.name==='enabled')updateAssignment();if(event.target.name==='kind')document.getElementById('target-kind-help').textContent=targetKindHelp(readTarget(document.getElementById('targetForm')));});
+ document.addEventListener('change',event=>{if(!event.target.closest('#targetForm'))return;if(event.target.name==='databaseType'){if(editing?.existing){event.target.value=editing.value.databaseType??'sqlserver';return;}const t=readTarget(document.getElementById('targetForm'));t.port=t.databaseType==='mysql'?'3306':'1433';t.database=t.databaseType==='mysql'?'information_schema':'master';t.kind='instance';t.trustServerCertificate=false;editing.value=t;render(true);return;}if(event.target.name.startsWith('collector:')||event.target.name==='preferredCollector'||event.target.name==='enabled')updateAssignment();if(event.target.name==='kind')document.getElementById('target-kind-help').textContent=targetKindHelp(readTarget(document.getElementById('targetForm')));});
  document.addEventListener('invalid',event=>{const details=event.target.closest('.mg-advanced');if(details)details.open=true;},true);
  return {owns,load,render:renderPage,clear,bind:updateAssignment,dirty:()=>!!editing||!!secret};
 })();

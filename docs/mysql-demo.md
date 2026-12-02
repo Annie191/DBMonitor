@@ -25,7 +25,7 @@ flowchart LR
 
 历史 `SqlTarget` 类型名称暂时保留，增加 `databaseType`、`credentialRef`；缺省仍为 `sqlserver`。`TargetSnapshot` 增加同样默认值的引擎字段。批次版本仍为 1，路径和 ACK 未重写。
 
-新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。
+新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。Portal编辑已有实例时禁用数据库类型并提示创建新监控标识；保存及返回编辑草稿时保留原类型、凭据引用和连接参数。新增实例仍可切换数据库类型。
 
 Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入collector_engines表；已注册Agent首次确认能力或已知引擎集合变化时，在同一事务中递增一次全局Revision，并写入collector_engines_changed审计，不修改设备令牌或目标配置。
 
@@ -51,7 +51,7 @@ Receiver在已认证的配置请求、心跳及登记/审批状态请求中保�
 
 | 能力 | 当前行为 |
 |---|---|
-| 支持范围 | 代码限定 Oracle MySQL 8.0.22+ 的 8.x 系列；真实验证为 Windows MySQL Community 8.4.7。8.0其他小版本、Linux部署、云数据库需另行验证；MariaDB、9.x明确不声称支持 |
+| 支持范围 | MySQL 8.x（8.0.22+，主要验证 8.4）。代码仅接受 Oracle MySQL 8.x且最低为8.0.22；真实验证为 Windows MySQL Community 8.4.7。其他8.x版本、Linux部署、云数据库需另行验证；MySQL 9.x和MariaDB不在支持范围 |
 | identity | UUID、版本、主机、版本说明 |
 | mysql_status | Uptime、连接数、活动线程、Queries/Questions等固定状态项及有限InnoDB基础计数 |
 | mysql_variables | max_connections、read_only、super_read_only、gtid_mode |
@@ -70,7 +70,7 @@ SQL Server继续使用原SqlCollector和域服务身份。MySQL专属规则不�
 
 Portal演示入口：
 
-- 「接入配置 → 接入管理」选择数据库类型后，表单会切换认证、权限、端口及初始数据库说明。SQL Server使用域服务身份；MySQL使用每台Agent本机的凭据引用与TLS，不在Portal填写数据库密码。
+- 「接入配置 → 接入管理」新增实例时选择数据库类型，表单会切换认证、权限、端口及初始数据库说明；编辑已有实例时类型不可切换，更换类型需创建新监控标识。MySQL选项及采集器卡片明确标注“MySQL 8.x（8.0.22+，主要验证 8.4）”，表单同时提示9.x和MariaDB不在支持范围。SQL Server使用域服务身份；MySQL使用每台Agent本机的凭据引用与TLS，不在Portal填写数据库密码。
 - 「采集状态」在全部或MySQL范围均展示双引擎能力卡片。MySQL有配置目标时显示“已接入 Demo”；五组查询分别显示名称、原始查询键、状态、错误号及采集时间，未取得结果的组显示“尚未采集”。卡片表示已配置的接入范围，连接和采集是否成功以下方实际结果为准。
 - 「集群与复制」分别展示每个通道的线程状态和延迟观测；线程停止、复制错误、过期或延迟无效时显示未知。数字延迟只是有效读数，是否产生“复制延迟偏高”事件由独立告警规则的阈值和连续次数决定。
 - 「告警中心 → 告警规则」中，MySQL复制线程异常使用固定状态判断，复制延迟偏高可编辑秒数阈值。Oracle仍处于规划阶段。
@@ -170,6 +170,8 @@ python tests/check_mysql_demo.py
 本次实际结果见[验证记录](mysql-demo-validation.md)。普通构建不代表真实数据库、域认证或安装介质已通过验收。
 
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
+
+`python tests/check_target_engine_form.py`验证已有SQL Server/MySQL实例的类型锁定、禁用控件的提交载荷、编辑草稿返回、新增类型切换及版本提示。该脚本加载工作区JavaScript并拦截目标保存请求，提交只返回浏览器合成配置，不改写运行环境中的实例或凭据；依赖同一套本地Demo、Playwright和Edge。
 
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
 

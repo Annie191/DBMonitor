@@ -276,3 +276,15 @@ OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一M
 本次实际运行OverviewChecks 19项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项，共153项通过，退出码0；Portal隔离Release构建零警告、零错误。输出.local/active-checks-scope-artifacts，结果.local/active-checks-scope-results.json，修改前记录.local/active-checks-scope-before.log。
 
 本次使用合成告警和临时SQLite，没有部署/重启本机Demo或重新执行浏览器、真实MySQL故障及性能压测；更新Portal后生效。保持返回字段形状、权限边界、存储结构与正式版本，明确activeChecks内容收敛为MySQL复制规则；代码同步用户Fork的demo/mysql-adapter分支。
+
+## 20. 2026-12-03：已有实例锁定引擎及MySQL版本范围
+
+先增加编辑已有SQL Server实例的浏览器回归，修复前实际失败于“existing SQL Server engine chooser is disabled”。Portal现在禁用已有实例的数据库类型选择，并提示更换类型需创建新监控标识；新增实例仍可切换SQL Server/MySQL并采用对应默认端口和初始数据库。
+
+禁用控件不会进入FormData，因此readTarget从已有配置保留原类型，再据此处理凭据引用和TLS字段。回归检查提交载荷中SQL Server的Listener类型、自定义端口/数据库及证书选项，以及MySQL的类型、凭据引用和自定义连接参数；同时覆盖强制派发类型变更事件时不重置原连接，以及跳转Agent登记再取消返回时保留MySQL编辑草稿。服务端禁止原监控标识更换引擎的校验保持不变。
+
+数据库类型选项、MySQL表单提示、采集器卡片及Demo文档统一标注“MySQL 8.x（8.0.22+，主要验证 8.4）”；表单与文档明确MySQL 9.x和MariaDB不在支持范围。版本判定代码未扩展，新增8.0.22接受、8.0.21拒绝及9.x拒绝的边界回归。既有真实数据库验证仍为Windows MySQL Community 8.4.7，本轮没有实际运行其他MySQL版本。
+
+本次实际运行check_target_engine_form.py 16项、check_mysql_portal_polish.py 34项、MySqlChecks 71项，共121项通过，退出码均为0；management.js与portal.js的Node语法检查通过。两份浏览器脚本均加载工作区JavaScript；新表单测试使用合成目标及代理，并拦截保存请求返回合成配置，没有向运行环境保存实例。已查看.local/mysql-demo/locked-mysql-engine-form.png，确认禁用类型、原连接参数及两项提示显示正常。
+
+修复前记录.local/target-engine-before.log，浏览器日志.local/target-engine-check_target_engine_form.py.log和.local/target-engine-check_mysql_portal_polish.py.log，C#日志.local/target-engine-MySql.log，隔离编译输出.local/target-engine-artifacts。本轮未部署或重启本机Demo、执行真实复制故障或制作正式安装包；更新Portal静态资源后生效。未改变数据库支持实现、协议、存储结构及正式版本，代码同步用户Fork的demo/mysql-adapter分支。

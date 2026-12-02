@@ -18,6 +18,8 @@ Reject("credential reference rejects traversal",()=> (target with{CredentialRef=
 Reject("MySQL cannot disable certificate verification",()=> (target with{TrustServerCertificate=true}).Validate());
 Reject("MySQL cannot masquerade as free Listener",()=> (target with{Kind="listener"}).Validate());
 Check("supported versions scoped explicitly",MySqlCollector.VersionSupported("8.4.7")&&MySqlCollector.VersionSupported("8.0.44-commercial")&&!MySqlCollector.VersionSupported("10.11.2-MariaDB")&&!MySqlCollector.VersionSupported("8.0.21"));
+Check("MySQL 8.x minimum is exactly 8.0.22",MySqlCollector.VersionSupported("8.0.22")&&!MySqlCollector.VersionSupported("8.0.21"));
+Check("MySQL 9.x remains explicitly unsupported",!MySqlCollector.VersionSupported("9.0.0")&&!MySqlCollector.VersionSupported("9.6.1"));
 var collector=new MySqlCollector(new FakeFactory());
 var collected=await collector.Collect(target,CancellationToken.None);
 Check("collector returns native engine and all five bounded query groups",collected.Connected&&collected.DatabaseType=="mysql"&&collected.Queries.Count==5);
