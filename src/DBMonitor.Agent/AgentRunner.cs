@@ -29,7 +29,8 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
             await response.Content.LoadIntoBufferAsync(32768,fetchBudget.Token);
             var next=JsonSerializer.Deserialize<AgentAssignment>(await response.Content.ReadAsStringAsync(fetchBudget.Token),Wire.Json)!;Validate(next);
             var current=assignment;
-            // Capability filtering can change targets without a fleet revision change.
+            // Keep value comparison for all response changes, in addition to
+            // server revision updates that invalidate legacy Agent caches.
             var changed=current is null
                 ||current.Revision!=next.Revision
                 ||current.Enabled!=next.Enabled

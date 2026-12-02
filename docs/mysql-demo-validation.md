@@ -218,3 +218,17 @@ Overview补充按alerts.read范围过滤的activeChecks，返回全部未恢复�
 真实测试从运行中的Portal读取快照/API，并以只读SQLite核对conditions.LastSample、GoodCount与incident状态，不构造采样或直接写入告警数据库。真实输出.local/mysql-demo/replication-live-validation.json保存逐次观测、两次恢复的原始时间戳、规则配置及实际Agent/Receiver/Portal二进制SHA256。截图live-thread-stopped.png、live-lag-active.png、live-lag-homepage.png保存在同一忽略目录；已查看延迟活动页和首页截图。专用表锁已释放，SQL线程已恢复，没有修改阈值或外发通知配置。
 
 补充验证：OverviewChecks 17项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项、FleetChecks 22项，共173项通过；浏览器活动清单夹具11项、既有Portal回归34项通过。连同真实MySQL故障20项，本次共238项，退出码均为0。三份修改的JavaScript语法检查通过。C#隔离输出.local/live-replication-artifacts，结果汇总.local/live-replication-results.json。夹具结果与真实故障结果分别记录，不将历史检查重复计入本次。验证范围仍为本地Windows控制台Agent/MySQL 8.4.7，不包含SQL Server域环境、Ubuntu实机或正式Windows服务安装验收；无正式版本发布。
+
+## 15. 2026-12-03：真正SQL Server-only旧Runner的缓存回退兼容
+
+实际复现：使用初始源码提交6bbf68eda902e23094ff0dfc8195dc612d1630a4中未经修改的AgentRunner.cs及Models.cs编译独立测试进程。混合缓存包含SQL Server和MySQL，Receiver响应仅SQL Server但Revision不变时，旧Runner确实忽略Targets差异，分发并上传了mysql目标ID。该进程未引用当前Agent/Contracts程序集；baseline.json记录两个冻结源文件和六个未改变链接依赖的SHA256，测试逐一校验。SQL采集器和HTTP响应是夹具，缓存读取、旧比较、分发、Spool及ACK路径均运行原始旧Runner；不把当前Runner缺少Header的模拟计作本项证据。
+
+随后新增服务端回退正例，修改前实际失败于“SQL-only rollback advances server revision exactly once”。修复RecordEngineCapabilities：在同一SQLite事务中比较已知引擎集合，已注册Agent首次确认能力或集合真正变化时，递增一次全局Revision并写collector_engines_changed审计。顺序、大小写、重复项和忽略的未知引擎不造成重复递增，日常相同声明只更新时间；待审批身份不递增全局Revision。首次确认也递增，覆盖缓存来自MySQL版本但Server尚无能力记录的迁移。许可过期仍允许该缓存失效元数据更新，采集许可保持暂停。
+
+正例复用负例的同一数据目录：旧Runner收到新Revision后替换assignment.json，只分发/上传SQL Server目标，数据库日志目标列表不再包含mysql，过时MySQL Spool被旧Runner原有过滤逻辑移除；身份及本机凭据引用标记保持不变。测试同时确认License、SamplingVersion和DatabaseLogVersion未变化，成功更新确实依赖Revision。另验证无前次能力记录的迁移、8个并发等价回退请求只递增一次且仅一条审计；其他Agent仅收到一次Revision变化，目标内容不变。保留新版Targets值比较作为额外防线。
+
+刷新成本：一次真实能力变化使其他Agent在下一次配置拉取时也读取新Revision并可能重写相同缓存，不更改其目标/凭据/周期。当前上限100个Agent、正常拉取间隔60秒；首次Server升级且记录为空时，每个已注册Agent首次确认各递增一次，管理表单可能需刷新重试。没有将该协议分析或并发回归描述为百Agent性能压测。
+
+实际验证结果：LegacyRollbackChecks 28项（包含冻结源码/依赖完整性及原始旧Runner流程）、EngineCapabilityChecks 35项、AgentChecks 32项、MySqlChecks 69项、EnrollmentChecks 40项、FleetChecks 22项、CollectorDeletionChecks 29项、LicenseChecks 39项、AccessChecks 25项、DiagnosisChecks 30项，共349项通过，退出码均为0。Receiver和Portal隔离Release构建零警告、零错误；Agent及两个回归程序随测试编译通过。输出与汇总分别为.local/legacy-rollback-artifacts和.local/legacy-rollback-results.json，修复前失败日志.local/legacy-rollback-before.log。
+
+边界：此修复要求旧Runner首次成功获取更新后的Receiver配置。独立离线负例确认旧二进制在Receiver不可达时仍会沿用旧混合缓存；服务器无法改变其本地离线行为。离线回退前必须先停Agent、备份数据目录，仅备份移走DataDirectory/assignment.json；不要清空身份、凭据、许可或Spool。未验证历史发行安装介质、真正SQL连接、Windows服务回退或客户现场环境。本次没有重启/部署运行中的本机Demo、执行复制故障注入或重新导出上一轮审查包；原审查包仍对应其清单中的d21462b。无协议字段、存储结构或正式版本变化，代码同步用户Fork的demo/mysql-adapter开发分支。

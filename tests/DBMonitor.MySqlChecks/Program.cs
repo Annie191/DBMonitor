@@ -59,10 +59,10 @@ var root=Path.GetFullPath(Path.Combine(".local","mysql-checks",Guid.NewGuid().To
 var control=new ControlStore(Path.Combine(root,"control.db"));
 control.SaveCollector(new("agent","Agent"),0,false,"test");
 control.RecordEngineCapabilities("agent","sqlserver,mysql");
-control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),1,"test");
+control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),control.Read().Revision,"test");
 Check("legacy Agent gets no MySQL assignment",control.Assignment("agent",false).Targets.Count==0);
 Check("capable Agent gets credential reference only",control.Assignment("agent",true).Targets.Single().CredentialRef=="lab");
-Reject("existing target cannot change engines",()=>control.SaveTarget(control.Read().Targets.Single() with{DatabaseType="sqlserver",CredentialRef=null},2,"test"));
+Reject("existing target cannot change engines",()=>control.SaveTarget(control.Read().Targets.Single() with{DatabaseType="sqlserver",CredentialRef=null},control.Read().Revision,"test"));
 var scoped=new AccessContext(new("user","reader","Reader","","active",false,null,1,[new("reader","target",["mysql"])],true),AccessCatalog.Defaults(),[new("mysql","MySQL","environment",true)]);
 var sensitive=current with{Queries=[new("mysql_replication","ok",null,[new(){["Channel_Name"]="demo",["Replica_SQL_Running"]="Yes",["Source_Host"]="hidden-upstream",["Source_User"]="secret-user",["Source_Password"]="secret-password"}]),new("unreviewed_query","ok",null,[new(){["value"]="hidden"}])]};
 var projected=JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[sensitive]),expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance","test","mysql")}},scoped),Wire.Json);

@@ -59,6 +59,11 @@ Check("configuration transaction rejects over quota",Reject(()=>control.SaveTarg
 Check("assignment carries local offline license deadline",control.Assignment("a").License is {Allowed:true} directive&&directive.ValidUntil==limited.ExpiresAtUtc);
 clock.Advance(TimeSpan.FromHours(2));Check("assignment signals expiry",control.Assignment("a").License is {Allowed:false,State:"expired"});
 control.SaveTarget(control.Read().Targets.Single(t=>t.Id=="sql1") with{Enabled=false},4,"test");Check("expired account may reduce allocation for renewal",control.LicensedInstanceCount()==0);
+var revisionBeforeCapability=control.Read().Revision;
+control.RecordEngineCapabilities("a","sqlserver,mysql");control.RecordEngineCapabilities("a",null);
+Check("capability revision invalidation works while license is expired",control.Read().Revision==revisionBeforeCapability+2&&control.Assignment("a").License is {Allowed:false});
+var unchangedCapabilityRevision=control.Read().Revision;control.RecordEngineCapabilities("a",null);
+Check("expired license repeated capability does not cause revision churn",control.Read().Revision==unchangedCapabilityRevision);
 Console.WriteLine($"{checks} license checks passed.");
 
 sealed class TestClock(DateTimeOffset initial):TimeProvider

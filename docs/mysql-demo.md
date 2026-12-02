@@ -1,6 +1,6 @@
 # MySQL Monitoring Adapter Demo
 
-状态：开发Demo，最初完成于2026-12-01，2026-12-02修订复制告警与Portal双引擎演示，尚未正式发行。产品所有权声明及原有冻结交付保持不变。按用户要求，代码同步到用户Fork的 `demo/mysql-adapter` 分支。
+状态：开发Demo，最初完成于2026-12-01，2026-12-03补充旧Agent回退兼容，尚未正式发行。产品所有权声明及原有冻结交付保持不变。按用户要求，代码同步到用户Fork的 `demo/mysql-adapter` 分支。
 
 本任务以用户提供的面试 Demo 说明为依据，使用 **Windows Agent**，优先完成基础接入与经典复制。仓库早期总体设计中的 Linux Worker、PostgreSQL、React 重构不属于本次范围。
 
@@ -27,13 +27,19 @@ flowchart LR
 
 新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。
 
-Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入新增的collector_engines表，不增加配置Revision，不修改设备令牌或旧配置。
+Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入collector_engines表；已注册Agent首次确认能力或已知引擎集合变化时，在同一事务中递增一次全局Revision，并写入collector_engines_changed审计，不修改设备令牌或目标配置。
+
+集合按已知引擎去重并忽略顺序/大小写；等价请求、重复心跳仅更新时间，不递增Revision。未审批登记的能力变动不刷新全局配置，审批本身会递增Revision。首次确认也递增，是为了处理“缓存来自支持MySQL的版本，但Server还没有该Agent能力记录”的迁移情况。能力与Revision同步提交；并发相同声明只使Revision增加一次，许可暂停不阻断这项缓存失效元数据更新，也不会解除许可暂停。
 
 接入管理的Agent列表、实例选择框和审批页展示能力。新选MySQL采集来源时，不支持或未确认的Agent不可选；首选与备用代理都要满足能力要求。切换类型后保留的不兼容勾选会提示并阻止启用保存，服务端在同一配置事务内再次校验；代理审批绑定也不能绕过。能力回退不会自动删除目标、改绑或重写历史，Receiver下次下发会按当前请求声明过滤；已有目标仍可先停用或改用兼容来源。能力与在线状态分别展示，声明支持不代表账户、TLS或连接已经成功。
 
 部署此修复需同步更新Receiver和Portal；现有新版Agent已发送该请求头，无需仅为上报能力再次升级。旧Agent仍能采集SQL Server，只有需要MySQL时才升级。Server更新后能力初始为空，等待Agent下一次配置请求/心跳后刷新接入管理。控制库自动增建能力表，既有配置和历史保留。
 
-Agent同步配置不仅比较Revision，还比较启停、采样周期、许可、能力版本及目标record值列表。同一Revision下Receiver按能力增减MySQL目标，也会更新assignment.json和当前采集配置；等值目标列表不会重复写缓存。这项修复需要运行包含修复的Agent，不能改变已经部署的旧二进制本身的行为。
+新版Agent同步配置仍比较Revision、启停、采样周期、许可、能力版本及目标record值列表；同Revision下其他响应差异也能更新缓存。2026-12-03起，Server还会在能力变化时递增Revision，让只比较Revision等旧字段的SQL Server-only Agent在首次成功拉配置时也替换混合缓存；不要求旧二进制包含Targets比较修复。
+
+全局Revision方案的成本是：每次真实能力变化，其他Agent在各自下一次拉配置时也看到一次新Revision，可能重写等价缓存；其目标、身份、凭据与采样周期保持不变。当前上限100个Agent，正常配置拉取间隔60秒；不会因每次心跳持续广播。首次升级Server、已注册Agent能力记录为空时，每个Agent首次确认各递增一次，因此管理表单可能需要刷新后重新保存。此处评估为协议行为和回归验证，未声称完成百Agent性能压测。
+
+回退操作须先停Agent再替换二进制，保留原数据目录并确保能成功访问含本次修复的Receiver。离线旧二进制无法获得新Revision，仍可能读取旧缓存；离线回退前应先备份数据目录，仅备份移走DataDirectory下的assignment.json，再启动旧Agent，待Receiver可达并下发SQL Server配置后恢复采集。不要清空身份、凭据、许可或Spool。该离线限制不能只靠服务器修改消除。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 
@@ -158,6 +164,8 @@ python tests/check_mysql_demo.py
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
 
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
+
+旧二进制缓存行为回归使用`.local/dotnet/dotnet.exe run --project tests/DBMonitor.LegacyRollbackChecks -c Release`。它单独编译初始源码提交6bbf68e中未改动的AgentRunner与Models，校验哈希及原始依赖，使用同一数据目录复用新版Assignment；SQL执行和HTTP响应使用夹具，不访问数据库或假称验证历史安装介质。负例复现同Revision/离线保留MySQL缓存，正例确认能力变化后的Revision能使真正旧Runner替换缓存。
 
 最新真实复制故障验收使用`python tests/check_mysql_replication_live.py`：先确认正常，再停止SQL线程核对线程告警与延迟UNKNOWN，恢复后检查第一个健康采样仍未恢复、第二个独立健康采样才恢复。随后用副本测试表的短时读锁阻塞一次主库探针写入，制造实际延迟并验证服务端延迟告警、首页和当前检查展示；再核对延迟UNKNOWN不会恢复已有告警，最终用两次健康采样恢复。仅操作固定localhost:23306/23307及dbmonitor_demo.probe，阈值不变；锁最多三分钟且连接结束会释放，线程在finally恢复。不得用于其他环境。明细和二进制SHA256保存到忽略目录`.local/mysql-demo/replication-live-validation.json`。
 
