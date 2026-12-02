@@ -165,3 +165,24 @@ MySqlChecks由48项增至56项；连同AccessChecks 25项、DiagnosisChecks 30�
 浏览器检查实际登录本地Demo，验证全部/MySQL两种筛选、SQL Server/MySQL表单切换、草稿字段保留、五组真实查询状态、规则控件及390像素手机宽度；没有JavaScript页面错误或页面整体横向溢出。线程停止+NULL延迟、保留61秒数值、健康线程+61秒、健康线程+NULL、无效延迟、复制错误、过期、查询权限不足/缺失及空目标使用浏览器内存中的合成快照，不保存到服务端。截图保存在.local/mysql-demo/polish-*.png，实际查看桌面采集页、桌面MySQL表单及手机复制页。
 
 本次重启本机Demo的Agent、Receiver、Portal并部署当前开发代码，保留原身份、许可、配置、凭据和数据库；两套MySQL进程与数据未重建。C#回归使用.local/portal-polish-artifacts隔离输出，汇总在.local/portal-polish-results.json。本次没有执行真实复制故障注入，也没有验证SQL Server域环境、Windows服务身份或正式安装包；旧故障演示记录不计作本次重新执行。无正式发行版本变化，代码同步用户Fork同一开发分支。
+
+## 12. 2026-12-02：Agent数据库引擎能力与绑定校验
+
+新增collector_engines表记录已认证Agent最近声明的已知引擎与接收时间，在Receiver的配置、心跳、登记和状态查询入口更新。无请求头按SQL Server处理；未上报不虚构MySQL能力，版本号不参与能力推断。能力遥测不修改配置Revision；删除代理移除记录，失效且未注册的登记能力随登记清理。配置下发按当前请求声明过滤。
+
+Portal的管理API提供capabilities，Agent列表、选择卡片及审批详情展示SQL Server/MySQL支持情况与最近声明时间。MySQL不兼容选项不可新选，切换类型保留的不兼容勾选会阻止启用保存；已有绑定可取消，目标可停用。服务端SaveTarget及ApproveEnrollment在配置事务中检查MySQL能力，首选/备用来源均不能绕过。未上报Agent仍可新增SQL Server配置，不要求旧Agent发送新字段或升级。
+
+本次实际运行：
+
+| 检查 | 结果 |
+|---|---|
+| EngineCapabilityChecks | 新增32项通过：持久化/重开、旧Agent、缺失声明、大小写/去重/未知名、降级、启停、备用来源、审批事务、删除及初始停用目标 |
+| MySql / Agent / Enrollment / Fleet / CollectorDeletion / License / Access | 56 / 32 / 40 / 22 / 29 / 37 / 25项，合计241项通过 |
+| check_agent_engines.py | 真实HTTP接口及浏览器28项通过 |
+| check_mysql_portal_polish.py | 既有Portal34项回归通过 |
+| Agent / Receiver / Portal / MySqlDemo Release构建 | 四个项目零警告、零错误 |
+| management.js / Start-MySqlDemo.ps1 | JavaScript及PowerShell语法检查通过 |
+
+上述C#合计273项，连同两组浏览器/API合计335项，退出码均为0。真实接口检查创建一个停用、未绑定的临时Agent，验证无请求头、双引擎、心跳及回退写入，未认证声明不更新记录，MySQL无能力保存返回400且不改变配置；finally删除临时Agent并确认能力移除。其余额外代理和待审批对象仅注入浏览器内存响应，没有保存目标或改写真实Agent能力。截图位于.local/mysql-demo/agent-engines-*.png，已查看桌面列表和选择表单；手机宽度无页面整体横向溢出。
+
+本次重启本机Demo应用、自动增建能力表并保留旧配置/身份/许可/凭据/历史；MySQL数据库进程和数据未重建，最终I/O与SQL线程均Yes、延迟0秒、错误号0。首次Demo准备改为先保存停用目标，待真实Agent声明后启用；本次用合成控制库覆盖该规则并解析启动脚本，没有重新初始化整套MySQL环境。C#隔离输出与汇总位于.local/engine-capability-artifacts及.local/engine-capability-results.json。本次没有再次执行复制故障注入、真实SQL Server域环境或Windows服务安装验收；没有正式版本发布。

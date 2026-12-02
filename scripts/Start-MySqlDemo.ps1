@@ -68,4 +68,8 @@ try{
  Remove-Item Env:ASPNETCORE_Kestrel__Certificates__Default__Password -ErrorAction SilentlyContinue
  Remove-Item Env:ASPNETCORE_Kestrel__Certificates__Default__Path -ErrorAction SilentlyContinue
 }
+if(Test-Path -LiteralPath (Join-Path $runtime 'initial-targets-pending')){
+ & $dotnet $demo activate-initial-targets
+ if($LASTEXITCODE -ne 0){throw 'Initial targets remain pending. Check Agent connectivity, then run MySqlDemo activate-initial-targets.'}
+}
 Write-Output 'Demo started: https://localhost:8443/ ; user demo. Read the password from .local/mysql-demo/secrets.json locally. The local CA is .local/mysql-demo/ca.pem.'

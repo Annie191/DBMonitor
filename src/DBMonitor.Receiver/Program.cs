@@ -50,14 +50,25 @@ if(control is not null)
         try{
             var request=await ctx.Request.ReadFromJsonAsync<EnrollmentRequest>();if(request is null)return Results.BadRequest();
             var status=control.RegisterEnrollment(ctx.Request.Headers.Authorization.ToString(),request,ctx.Connection.RemoteIpAddress?.ToString()??"unknown");
+            if(status?.Status is "pending" or "approved")control.RecordEngineCapabilities(request.CollectorId,ctx.Request.Headers["X-DBMonitor-Engines"].ToString());
             return status is null?Results.Unauthorized():Results.Json(status);
         }catch(BadHttpRequestException e){return Results.StatusCode(e.StatusCode);}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest(new{error="invalid_enrollment"});}
     }).RequireRateLimiting("enrollment");
     app.MapGet("/api/v1/enrollments/{id}",(string id,HttpContext ctx)=>{
         ctx.Response.Headers.CacheControl="no-store";
-        var status=control.GetEnrollmentStatus(id,ctx.Request.Headers.Authorization.ToString());return status is null?Results.NotFound():Results.Json(status);
+        var status=control.GetEnrollmentStatus(id,ctx.Request.Headers.Authorization.ToString());
+        if(status is null)return Results.NotFound();
+        try{if(status.Status is "pending" or "approved")control.RecordEngineCapabilities(id,ctx.Request.Headers["X-DBMonitor-Engines"].ToString());}
+        catch(ArgumentException){return Results.BadRequest(new{error="invalid_engine_capabilities"});}
+        return Results.Json(status);
     }).RequireRateLimiting("enrollment");
-    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());return c is null?Results.Unauthorized():Results.Json(control.Assignment(c.Id,request.Headers["X-DBMonitor-Engines"].ToString().Split(',').Contains("mysql")));});
+    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{
+        var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();
+        try{
+            var capability=control.RecordEngineCapabilities(c.Id,request.Headers["X-DBMonitor-Engines"].ToString());
+            return Results.Json(control.Assignment(c.Id,capability.Engines));
+        }catch(ArgumentException){return Results.BadRequest(new{error="invalid_engine_capabilities"});}
+    });
     app.MapPost("/api/v1/agent/database-events",async(HttpContext ctx)=>{
         var sender=control.Authenticate(ctx.Request.Headers.Authorization.ToString());
         if(sender is null)return Results.Unauthorized();
@@ -72,7 +83,7 @@ if(control is not null)
             return Results.Json(new BatchAcknowledgment(true,batch.BatchId,duplicate,"database-events"));
         }catch(BadHttpRequestException e){return Results.StatusCode(e.StatusCode);}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest(new{error="invalid_database_events"});}
     });
-    app.MapPost("/api/v1/agent/heartbeat",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var h=await request.ReadFromJsonAsync<AgentHeartbeat>();if(h is null)return Results.BadRequest();control.Heartbeat(c.Id,h);return Results.Ok();}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
+    app.MapPost("/api/v1/agent/heartbeat",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var h=await request.ReadFromJsonAsync<AgentHeartbeat>();if(h is null)return Results.BadRequest();control.Heartbeat(c.Id,h);control.RecordEngineCapabilities(c.Id,request.Headers["X-DBMonitor-Engines"].ToString());return Results.Ok();}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
     app.MapPost("/api/v1/agent/diagnostics",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var events=await request.ReadFromJsonAsync<List<DiagnosticEvent>>();if(events is null||events.Count>50||events.Any(e=>e is null||e.CollectorId!=c.Id||e.Component!="agent"||!e.Valid()))return Results.BadRequest();control.AddDiagnostics(events);control.Cleanup();return Results.Json(events.Select(e=>e.Id));}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
 }
 log.Emit("service_started",fields:[("version",ProductVersion.Current)]);

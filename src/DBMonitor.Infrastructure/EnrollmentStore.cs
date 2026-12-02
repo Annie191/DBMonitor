@@ -16,6 +16,7 @@ public sealed partial class ControlStore
     static void EnrollmentCleanup(SqliteConnection db,SqliteTransaction tx)
     {
         Run(db,tx,"UPDATE enrollments SET status='expired' WHERE status='pending' AND expires_at<=$now; DELETE FROM enrollments WHERE status IN('rejected','expired') AND last_seen<$cutoff; DELETE FROM enrollment_codes WHERE expires_at<$cutoff",("$now",Time(DateTimeOffset.UtcNow)),("$cutoff",Time(DateTimeOffset.UtcNow.AddDays(-90))));
+        Run(db,tx,"DELETE FROM collector_engines WHERE collector_id NOT IN (SELECT json_extract(value,'$.id') FROM configuration,json_each(configuration.json,'$.collectors')) AND collector_id NOT IN (SELECT collector_id FROM enrollments WHERE status='pending')");
     }
     static void EnrollmentAudit(SqliteConnection db,SqliteTransaction tx,string actor,string action,string subject)=>Run(db,tx,"INSERT INTO control_audit(time,actor,action,subject,revision) VALUES($now,$actor,$action,$subject,$revision)",("$now",Time(DateTimeOffset.UtcNow)),("$actor",actor),("$action",action),("$subject",subject),("$revision",Read(db,tx).Revision));
     public object CreateEnrollmentCode(string name,int hours,int maxUses,string actor)
@@ -95,6 +96,8 @@ public sealed partial class ControlStore
         var entry=Rows(db,tx,"SELECT device_hash FROM enrollments WHERE collector_id=$id AND status='pending'",("$id",id)).FirstOrDefault();
         if(entry is null||old.Collectors.Any(c=>c.Id==id))throw new ArgumentException("此登记已被处理或已过期，请刷新列表。");
         if(approval.TargetIds.Any(t=>!old.Targets.Any(x=>x.Id==t)))throw new ArgumentException("监控实例不存在。");
+        foreach(var target in old.Targets.Where(t=>approval.TargetIds.Contains(t.Id)))
+            ValidateMySqlCollectors(db,tx,target with{Enabled=true,Collectors=[id]});
         var doc=old with{Revision=old.Revision+1,Collectors=[..old.Collectors,new(id,approval.Name,true,approval.IntervalSeconds,approval.Environment)],Targets=old.Targets.Select(t=>approval.TargetIds.Contains(t.Id)?t with{Collectors=[..t.Collectors,id]}:t).ToList()};
         Save(db,tx,doc,actor,"enrollment_approved",id);
         Run(db,tx,"INSERT INTO collector_tokens VALUES($id,$hash)",("$id",id),("$hash",entry["device_hash"]));

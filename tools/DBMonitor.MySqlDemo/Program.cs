@@ -52,8 +52,9 @@ if(command=="prepare"){
  File.WriteAllText(FileAt("collector.token"),registration.Token!);
  var revision=registration.Document.Revision;
  foreach(var (id,port) in new[]{("mysql-primary",23306),("mysql-replica",23307)}){
-  var doc=control.SaveTarget(new(id,id,"Local isolated demo","localhost",port,"information_schema","instance",false,true,["mysql-demo-agent"],"mysql-demo-agent","mysql","mysql-demo"),revision,"local-demo");revision=doc.Revision;
+  var doc=control.SaveTarget(new(id,id,"Local isolated demo","localhost",port,"information_schema","instance",false,false,["mysql-demo-agent"],"mysql-demo-agent","mysql","mysql-demo"),revision,"local-demo");revision=doc.Revision;
  }
+ File.WriteAllText(FileAt("initial-targets-pending"),"Awaiting actual Agent engine declaration.");
  Write("receiver.json",new{databasePath=FileAt("batches.db"),readTokenFile=FileAt("reader.token"),collectors=Array.Empty<object>(),controlDatabasePath=FileAt("control.db")});
  // Create empty storage before Portal initialization, matching Receiver schema.
  using(var db=new SqliteConnection("Data Source="+FileAt("batches.db"))){db.Open();ControlStore.Run(db,null,"PRAGMA journal_mode=WAL; CREATE TABLE batches(collector_id TEXT, batch_id TEXT, mode TEXT, collected_at TEXT, received_at TEXT,payload TEXT,PRIMARY KEY(collector_id,batch_id));");}
@@ -66,6 +67,15 @@ if(command=="prepare"){
  Console.WriteLine("Prepared isolated demo. Login: demo; password is in .local/mysql-demo/secrets.json (protected, ignored). No product release created.");return;
 }
 if(!Directory.Exists(root))throw new IOException("Run prepare first.");
+if(command=="activate-initial-targets"){
+ if(!File.Exists(FileAt("initial-targets-pending")))return;
+ var control=new ControlStore(FileAt("control.db"));
+ for(var attempt=0;attempt<20&&!control.EngineCapabilities().Any(c=>c.CollectorId=="mysql-demo-agent"&&c.Engines.Contains("mysql"));attempt++)await Task.Delay(500);
+ foreach(var target in control.Read().Targets.Where(t=>t.Id is "mysql-primary" or "mysql-replica"))
+  control.SaveTarget(target with{Enabled=true},control.Read().Revision,"local-demo");
+ File.Delete(FileAt("initial-targets-pending"));
+ Console.WriteLine("Initial demo targets enabled after actual Agent capability report.");return;
+}
 var secrets=JsonSerializer.Deserialize<DemoSecrets>(File.ReadAllText(FileAt("secrets.json")),Wire.Json)!;
 async Task<MySqlConnection> Open(int port,bool initial=false){
  var options=new MySqlConnectionStringBuilder{Server="localhost",Port=(uint)port,UserID="root",Password=initial?"":secrets.RootPassword,SslMode=MySqlSslMode.VerifyFull,SslCa=FileAt("ca.pem"),Pooling=false,ConnectionTimeout=3};

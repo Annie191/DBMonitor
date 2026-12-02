@@ -27,6 +27,12 @@ flowchart LR
 
 新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。
 
+Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入新增的collector_engines表，不增加配置Revision，不修改设备令牌或旧配置。
+
+接入管理的Agent列表、实例选择框和审批页展示能力。新选MySQL采集来源时，不支持或未确认的Agent不可选；首选与备用代理都要满足能力要求。切换类型后保留的不兼容勾选会提示并阻止启用保存，服务端在同一配置事务内再次校验；代理审批绑定也不能绕过。能力回退不会自动删除目标、改绑或重写历史，Receiver下次下发会按当前请求声明过滤；已有目标仍可先停用或改用兼容来源。能力与在线状态分别展示，声明支持不代表账户、TLS或连接已经成功。
+
+部署此修复需同步更新Receiver和Portal；现有新版Agent已发送该请求头，无需仅为上报能力再次升级。旧Agent仍能采集SQL Server，只有需要MySQL时才升级。Server更新后能力初始为空，等待Agent下一次配置请求/心跳后刷新接入管理。控制库自动增建能力表，既有配置和历史保留。
+
 Agent同步配置不仅比较Revision，还比较启停、采样周期、许可、能力版本及目标record值列表。同一Revision下Receiver按能力增减MySQL目标，也会更新assignment.json和当前采集配置；等值目标列表不会重复写缓存。这项修复需要运行包含修复的Agent，不能改变已经部署的旧二进制本身的行为。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
@@ -97,6 +103,8 @@ UUID采用按资源归属区分的策略：`identity.server_uuid`是已授权实
 
 第一次会构建程序、生成本地CA/证书、随机密码、DPAPI凭据和独立数据目录，初始化两套仅绑定127.0.0.1的MySQL，配置TLS/GTID经典复制，并启动Receiver、Portal和控制台Agent。服务端也只监听localhost。默认端口23306/23307、8443/10081，发现端口已被其他进程使用会拒绝。
 
+初始MySQL目标先以停用状态保存；启动后等待真正的Agent请求声明MySQL能力，再启用这两个初始目标。仅首次准备生成initial-targets-pending标记，后续启动不会重新启用用户停用的目标。若启动连接失败而保留标记，修复Agent连接后可执行MySqlDemo工具的`activate-initial-targets`命令重试；无该标记时命令不改配置。
+
 后续保留状态启动：
 
 ```powershell
@@ -144,6 +152,8 @@ python tests/check_mysql_demo.py
 本次实际结果见[验证记录](mysql-demo-validation.md)。普通构建不代表真实数据库、域认证或安装介质已通过验收。
 
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
+
+引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
 
 ## 6. 可选Docker实验环境
 

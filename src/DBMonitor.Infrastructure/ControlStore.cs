@@ -30,6 +30,7 @@ public sealed partial class ControlStore
             CREATE TABLE IF NOT EXISTS collector_tokens(id TEXT PRIMARY KEY,hash TEXT NOT NULL UNIQUE);
             CREATE TABLE IF NOT EXISTS collector_retirements(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL,actor TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS heartbeats(collector_id TEXT PRIMARY KEY,time TEXT NOT NULL,payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS collector_engines(collector_id TEXT PRIMARY KEY,observed_at TEXT NOT NULL,engines TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS control_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,time TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,subject TEXT NOT NULL,revision INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS diagnostics(id TEXT PRIMARY KEY,time TEXT NOT NULL,received_at TEXT NOT NULL,component TEXT NOT NULL,level TEXT NOT NULL,code TEXT NOT NULL,collector_id TEXT NOT NULL,target_id TEXT NOT NULL,batch_id TEXT NOT NULL,payload TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostics(time DESC);
@@ -92,7 +93,7 @@ public sealed partial class ControlStore
         if(bound.Count>0)throw new ArgumentException("此代理仍绑定监控对象，请先调整负责采集的代理和首选代理："+string.Join("、",bound.Select(t=>t.Name+"（"+t.Id+"）")));
         var doc=old with{Revision=old.Revision+1,Collectors=old.Collectors.Where(c=>c.Id!=id).ToList()};
         Save(db,tx,doc,actor,"collector_deleted",id,retiringUnboundCollector:true);
-        Run(db,tx,"INSERT INTO collector_retirements VALUES($id,$time,$actor); DELETE FROM collector_tokens WHERE id=$id; DELETE FROM heartbeats WHERE collector_id=$id; UPDATE enrollments SET status='rejected',last_seen=$time,reviewed_at=$time,reviewed_by=$actor,reason='管理员已删除此代理；重新接入需使用新安装身份。' WHERE collector_id=$id",
+        Run(db,tx,"INSERT INTO collector_retirements VALUES($id,$time,$actor); DELETE FROM collector_tokens WHERE id=$id; DELETE FROM heartbeats WHERE collector_id=$id; DELETE FROM collector_engines WHERE collector_id=$id; UPDATE enrollments SET status='rejected',last_seen=$time,reviewed_at=$time,reviewed_by=$actor,reason='管理员已删除此代理；重新接入需使用新安装身份。' WHERE collector_id=$id",
             ("$id",id),("$time",Time(DateTimeOffset.UtcNow)),("$actor",actor));
         tx.Commit();return doc;
     }
@@ -100,7 +101,9 @@ public sealed partial class ControlStore
     {
         using var db=Open();using var tx=db.BeginTransaction();var old=Read(db,tx);if(old.Revision!=revision)throw new ArgumentException("配置已被更新，请刷新后重试。");
         if(old.Targets.FirstOrDefault(t=>t.Id==target.Id) is {} existing&&existing.DatabaseType!=target.DatabaseType)throw new ArgumentException("更换数据库类型请创建新监控标识，避免混用历史数据。");
-        var doc=old with{Revision=old.Revision+1,Targets=old.Targets.Where(t=>t.Id!=target.Id).Append(target).ToList()};Save(db,tx,doc,actor,"target_updated",target.Id);tx.Commit();return doc;
+        var doc=old with{Revision=old.Revision+1,Targets=old.Targets.Where(t=>t.Id!=target.Id).Append(target).ToList()};
+        Validate(doc);ValidateMySqlCollectors(db,tx,target);
+        Save(db,tx,doc,actor,"target_updated",target.Id);tx.Commit();return doc;
     }
     public static string Hash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
     public ManagedCollector? Authenticate(string authorization)
@@ -110,8 +113,10 @@ public sealed partial class ControlStore
         return Read(db,null).Collectors.FirstOrDefault(c=>c.Id==id);
     }
     public AgentAssignment Assignment(string id,bool includeMySql=true)
+        =>Assignment(id,includeMySql?["sqlserver","mysql"]:["sqlserver"]);
+    public AgentAssignment Assignment(string id,IReadOnlyCollection<string> engines)
     {
-        var doc=Read();var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)&&(includeMySql||t.DatabaseType=="sqlserver")).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
+        var doc=Read();var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)&&engines.Contains(t.DatabaseType)).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
     }
     public void Heartbeat(string collector,AgentHeartbeat heartbeat)
     {

@@ -58,6 +58,7 @@ Check("healthy channel cannot hide another unknown lag",MySqlMetrics.Replication
 var root=Path.GetFullPath(Path.Combine(".local","mysql-checks",Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);
 var control=new ControlStore(Path.Combine(root,"control.db"));
 control.SaveCollector(new("agent","Agent"),0,false,"test");
+control.RecordEngineCapabilities("agent","sqlserver,mysql");
 control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),1,"test");
 Check("legacy Agent gets no MySQL assignment",control.Assignment("agent",false).Targets.Count==0);
 Check("capable Agent gets credential reference only",control.Assignment("agent",true).Targets.Single().CredentialRef=="lab");
