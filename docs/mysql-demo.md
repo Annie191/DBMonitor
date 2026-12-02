@@ -58,7 +58,7 @@ ACK表示本批已处理：原BatchId不变，只确认持久化后的合格子�
 
 此模式声明仅支持SQL Server、确认取得新SQL Server Assignment，只上传既有Spool，不连接数据库或生成新批次，也不按过期/容量清理历史。每次最多10批、5秒上传预算；退出码0表示队列排空且已取得匹配ACK，之后保持Agent停止再替换为旧二进制。退出码2表示仍有队列、Receiver不可达/拒绝、配置不满足或许可暂停，应保留现场解决后重试；退出码1为启动/配置错误。未取得新配置时即使队列为空也不会报告准备成功。
 
-离线时不要将未处理的混合队列交给旧Runner；保留原目录等待Receiver恢复。不要清空身份、凭据、许可或Spool，也不要仅删除Assignment就认为可安全回退。真正旧Runner的原始限制不能靠服务端修改消除。
+离线时不要将未处理的混合队列交给旧Runner；保留原目录等待Receiver恢复。不要清空身份、凭据、许可或Spool，也不要仅删除Assignment就认为可安全回退。真正旧Runner的原始限制不能靠服务端修改消除。原始失败对照、实际Agent HTTPS准备流程及本轮943项复测详见[Spool衔接验证](spool-handoff-validation.md)。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 

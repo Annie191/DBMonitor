@@ -306,3 +306,11 @@ Agent、Receiver、Portal、Demo重新构建并启动；实际提供的24个Port
 20套模块702项、8组浏览器/真实故障200项、真实链路10项，共912项最终通过，0项失败；没有将前一轮升级卸载35项重复计入。实际再次停止/恢复SQL线程、制造66秒和81秒延迟，验证UNKNOWN保持及两次独立健康采样恢复；最终线程Yes/Yes、延迟0、错误号0、两条告警恢复，配置/身份/凭据/历史保留。
 
 首次实链路测试遇到原check-live与后台Agent共用队列锁，已将一次性探针缓存/Spool隔离并重跑通过，未修改后台Agent队列锁逻辑。构建零警告、零错误；详细复现、ACK过滤语义、部署证据及未验收边界见[Receiver修复验证报告](receiver-ingestion-validation.md)，日志与备份在.local/receiver-boundary-fix。无协议字段、存储结构或正式版本变化。
+
+## 23. 2026-12-03：混合Spool、零目标重放及回退准备
+
+实际复现冻结旧Runner在本地删除混合历史、零目标不重放，确认仅靠Receiver能力过滤不足以保护旧Spool。当前Agent不再按Assignment缺少目标整批删除，并在启用但零目标时重放；新增先确认SQL Server新配置、只排空历史的回退准备入口。真实Agent命令行经证书固定HTTPS交付原BatchId并保存SQL查询内容后，再启动冻结旧Runner成功；未经准备的旧二进制仍保留原有限制。
+
+21套模块733项、8组浏览器/实机200项、真实链路10项，共943项最终通过，0项失败。其中Agent 43、Receiver 54、Demo清理7、旧Runner 28；ReceiverChecks在Nullable/TreatWarningsAsErrors与额外--warnaserror下Release零警告、零错误。databaseType已进入诊断白名单并验证最终落库；成功探针即时清理，失败现场保留7天并跳过活动/无标记/链接目录，真实成功探针未留下新目录。
+
+修复提交31cc616整体部署并完成真实SQL线程停止、66/81秒延迟、UNKNOWN保持及两次健康采样恢复，最终线程Yes/Yes、延迟0、错误号0，告警恢复，配置/身份/凭据/历史保留。完整命令、旧二进制前置条件、实机时间戳及证据路径见[Spool衔接验证](spool-handoff-validation.md)。本轮日志及备份在.local/spool-handoff-fix，无正式版本发布。

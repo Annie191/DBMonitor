@@ -235,6 +235,10 @@ try
     var currentSpool = await Seed("current-mixed-spool", currentPending);
     Check("current Agent replays preexisting mixed Spool after capability downgrade", (await ModernCycle(currentSpool.Directory)).Delivered);
     Check("Receiver stores original history BatchId with SQL Server only", HasReceipt(currentPending.BatchId) && Stored(currentPending.BatchId).Targets.Select(t => t.Id).SequenceEqual(["sql"]));
+    var storedHistory = Stored(currentPending.BatchId).Targets.Single();
+    var originalHistory = currentPending.Targets.Single(t => t.Id == "sql");
+    Check("replayed SQL history retains its original observation and query data", storedHistory.ObservedAt == originalHistory.ObservedAt
+        && storedHistory.Endpoint == originalHistory.Endpoint && JsonSerializer.Serialize(storedHistory.Queries, Wire.Json) == JsonSerializer.Serialize(originalHistory.Queries, Wire.Json));
     Check("mixed history removed locally only after matching durable ACK", !File.Exists(currentSpool.File));
 
     var preparedPending = Batch(Snapshot(sql), Snapshot(mysql));
