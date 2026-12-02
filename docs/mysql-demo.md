@@ -74,6 +74,10 @@ MySQL始终使用VerifyFull，验证证书链和主机名；自签名CA需通过
 
 新增MySQL字段遵循服务端输出白名单；范围受限用户不取得上游主机、端口、UUID及GTID集合。未知查询与字段不会自动公开。
 
+UUID采用按资源归属区分的策略：`identity.server_uuid`是已授权实例自身的标识，拥有该目标`monitor.read`即可读取，不额外要求SQL诊断权限。`mysql_replication.Source_UUID`指向上游节点，可能属于其他权限范围；未取得全平台`monitor.read`时，连同Source_Host、Source_Port、Retrieved_Gtid_Set和Executed_Gtid_Set一并移除，即使用户有当前实例的`monitor.context.read`也不会开放。当前不会逐一匹配上游授权来局部放开复制元数据。
+
+没有监控权限的目标整体不返回，自身UUID也不会泄露。该策略允许查看已授权实例的自身UUID，不是“隐藏所有数据库UUID”。
+
 ## 4. 本机运行：已验证路径
 
 从仓库根目录执行。安装.NET SDK 10.0.402，或使用已准备的`.local/dotnet/dotnet.exe`。安装时需要NuGet网络，运行时无需NuGet。

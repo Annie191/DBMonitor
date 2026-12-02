@@ -6,6 +6,8 @@
 
 ## 待发布
 
+- 2026-12-02：明确MySQL UUID权限策略：授权实例的identity.server_uuid属于monitor.read可见的自身元数据；范围受限用户仍不取得上游Source_UUID、地址和GTID，SQL诊断权限不扩大跨实例范围。保留现有投影行为，补充只读/环境范围/DBA/全平台/无权限账号的服务端投影回归，无新增权限或数据结构变化。
+
 - 2026-12-02：修复Agent仅按Revision和能力版本决定是否采用配置，遗漏Targets、Enabled和IntervalSeconds变化的问题。配置同步按SqlTarget record值逐项比较目标，同Revision的能力过滤、目标增减、凭据引用/端点变更和启停/周期调整均写入原子缓存并用于当前采集；等值响应不重复写缓存。增加缓存恢复与模拟Receiver/采集器/ACK回归，无协议、存储或正式版本变更。
 
 - 2026-12-02：修复MySQL复制线程异常被误判为复制延迟超阈值的问题。拆分ReplicationThreadBad与ReplicationLagBad；线程停止、复制错误、线程状态不完整或延迟NULL时，对应通道的延迟判定为UNKNOWN，不触发或恢复延迟告警。增加两条规则的独立判断、多通道及触发/恢复连续采样回归；无协议、存储、权限或正式组件版本变更。

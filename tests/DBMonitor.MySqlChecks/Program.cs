@@ -68,6 +68,35 @@ var projected=JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new S
 Check("MySQL projection exposes reviewed metrics only",projected.Contains("Replica_SQL_Running")&&!projected.Contains("hidden-upstream")&&!projected.Contains("secret-user")&&!projected.Contains("secret-password")&&!projected.Contains("unreviewed_query"));
 var denied=scoped with{User=scoped.User with{Bindings=[]}};
 Check("unauthorized target omitted including expected counts",!JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[sensitive]),expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance")}},denied),Wire.Json).Contains("localhost:23306"));
+const string ownUuid="11111111-1111-4111-8111-111111111111",upstreamUuid="22222222-2222-4222-8222-222222222222";
+var uuidTarget=current with{Queries=[
+    new("identity","ok",null,[new(){["server_uuid"]=ownUuid,["server_name"]="authorized-mysql",["product_version"]="8.4.7"}]),
+    new("mysql_replication","ok",null,[new(){["Channel_Name"]="demo",["Replica_IO_Running"]="Yes",["Replica_SQL_Running"]="Yes",["Seconds_Behind_Source"]=0,["Source_UUID"]=upstreamUuid,["Source_Host"]="private-upstream.example.test",["Source_Port"]=3306,["Retrieved_Gtid_Set"]=upstreamUuid+":1-20",["Executed_Gtid_Set"]=ownUuid+":1-10,"+upstreamUuid+":1-20"}])
+]};
+var uuidOther=current with{Id="mysql-other",Endpoint="private-upstream.example.test:3306",Queries=[new("identity","ok",null,[new(){["server_uuid"]=upstreamUuid,["server_name"]="private-upstream"}])]};
+var uuidAccess=scoped with{Targets=[new("mysql","MySQL","environment",true),new("mysql-other","Private MySQL","private-environment",true)]};
+JsonElement ProjectUuids(AccessContext access)=>JsonSerializer.SerializeToElement(AccessProjection.Snapshot(new{
+    batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[uuidTarget,uuidOther]),
+    expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance","test","mysql"),new PortalTarget("mysql-other","Private MySQL","private-upstream.example.test:3306","instance","private","mysql")}
+},access),Wire.Json);
+JsonElement UuidRow(JsonElement projection,string query)=>projection.GetProperty("batch").GetProperty("targets")[0].GetProperty("queries").EnumerateArray().Single(q=>q.GetProperty("name").GetString()==query).GetProperty("rows")[0];
+bool UpstreamFieldsAbsent(JsonElement row)=>new[]{"Source_UUID","Source_Host","Source_Port","Retrieved_Gtid_Set","Executed_Gtid_Set"}.All(field=>!row.TryGetProperty(field,out _));
+var uuidProjection=ProjectUuids(uuidAccess);
+Check("scoped reader sees its authorized instance UUID without diagnostic permission",!uuidAccess.Allows("monitor.context.read","mysql")&&UuidRow(uuidProjection,"identity").GetProperty("server_uuid").GetString()==ownUuid);
+Check("scoped reader cannot see upstream UUID endpoints or GTID fields",UpstreamFieldsAbsent(UuidRow(uuidProjection,"mysql_replication")));
+Check("unauthorized instance and its UUID are removed from snapshot and expected targets",uuidProjection.GetProperty("batch").GetProperty("targets").GetArrayLength()==1&&uuidProjection.GetProperty("expectedTargets").GetArrayLength()==1&&!uuidProjection.GetRawText().Contains(upstreamUuid));
+var uuidEnvironmentAccess=uuidAccess with{User=uuidAccess.User with{Bindings=[new("reader","environment",["environment"])]}};
+var uuidEnvironmentProjection=ProjectUuids(uuidEnvironmentAccess);
+Check("environment-scoped reader gets only local instance UUID",UuidRow(uuidEnvironmentProjection,"identity").GetProperty("server_uuid").GetString()==ownUuid&&!uuidEnvironmentProjection.GetRawText().Contains(upstreamUuid));
+var uuidDbaAccess=uuidAccess with{User=uuidAccess.User with{Bindings=[new("dba","target",["mysql"])]}};
+var uuidDbaProjection=ProjectUuids(uuidDbaAccess);
+Check("scoped DBA diagnostic permission does not reveal upstream UUID or GTID",uuidDbaAccess.Allows("monitor.context.read","mysql")&&UuidRow(uuidDbaProjection,"identity").GetProperty("server_uuid").GetString()==ownUuid&&UpstreamFieldsAbsent(UuidRow(uuidDbaProjection,"mysql_replication")));
+var uuidGlobalAccess=uuidAccess with{User=uuidAccess.User with{Bindings=[new("monitor-admin","all",[])]}};
+var uuidGlobalProjection=ProjectUuids(uuidGlobalAccess);
+Check("global monitor read retains local and upstream UUIDs without SQL diagnostic permission",uuidGlobalAccess.Allows("monitor.read")&&!uuidGlobalAccess.Allows("monitor.context.read","mysql")&&UuidRow(uuidGlobalProjection,"identity").GetProperty("server_uuid").GetString()==ownUuid&&UuidRow(uuidGlobalProjection,"mysql_replication").GetProperty("Source_UUID").GetString()==upstreamUuid&&uuidGlobalProjection.GetProperty("batch").GetProperty("targets").GetArrayLength()==2);
+var uuidDeniedProjection=ProjectUuids(uuidAccess with{User=uuidAccess.User with{Bindings=[]}});
+Check("reader with no monitor scope receives neither UUID nor target metadata",uuidDeniedProjection.GetProperty("batch").ValueKind==JsonValueKind.Null&&uuidDeniedProjection.GetProperty("expectedTargets").GetArrayLength()==0&&!uuidDeniedProjection.GetRawText().Contains(ownUuid)&&!uuidDeniedProjection.GetRawText().Contains(upstreamUuid));
+Check("UUID projection leaves source data intact for later authorized readers",uuidTarget.Queries.Single(q=>q.Name=="identity").Rows[0]["server_uuid"]?.ToString()==ownUuid&&uuidTarget.Queries.Single(q=>q.Name=="mysql_replication").Rows[0]["Source_UUID"]?.ToString()==upstreamUuid);
 var settings=new PortalSettings(Path.Combine(root,"batches.db"),root,"agent","admin","","",600000,[new("mysql","MySQL","localhost:23306","instance","test","mysql")]);
 var engine=new AlertEngine(settings);var rules=AlertRule.Defaults();
 var broken=Sample(0,sql:"No",lag:null);var badSignals=engine.Evaluate(new(1,Guid.NewGuid(),"agent","live",now,[broken]),null,rules);

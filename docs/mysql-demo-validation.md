@@ -126,3 +126,22 @@ MySqlDemo check-live实际完成以下10项：
 本次实际运行AgentChecks 32项、DiagnosisChecks 30项、MySqlChecks 48项、LayeredChecks 50项、FleetChecks 22项、LicenseChecks 37项，共219项，退出码均为0。Agent与MySqlDemo工具Release构建通过。隔离输出为.local/assignment-cache-fix-artifacts，汇总为.local/assignment-cache-fix-results.json。
 
 本次没有部署或重启运行中的Demo，不会改变既有旧版Agent二进制的行为；使用修复需更新Agent。无批次协议、数据库结构、认证或正式发行版本变更。按用户要求同步到用户Fork同一开发分支。
+
+## 10. 2026-12-02：MySQL UUID可见范围
+
+核对现有权限设计后，沿用“完整实例”资源边界，保留现有字段投影行为，不增加“所有数据库UUID均隐藏”的新限制：授权目标的identity.server_uuid按monitor.read可读；mysql_replication.Source_UUID及上游地址、GTID仍要求全平台monitor.read。当前实例的SQL诊断权限不扩大跨目标拓扑访问范围。
+
+使用合成UUID和已有只读、DBA、监控管理员角色，直接调用/api/snapshot使用的AccessProjection.Snapshot，新增8项服务端投影检查：
+
+- 仅有单实例监控权限、没有SQL诊断权限的只读用户保留自身server_uuid。
+- 受限用户的Source_UUID、Source_Host、Source_Port、Retrieved_Gtid_Set、Executed_Gtid_Set均被移除。
+- 未授权实例整体从batch和expectedTargets移除，该实例自身UUID也不可见。
+- 按环境授权的只读用户遵守相同边界。
+- 受限DBA即使有monitor.context.read也不取得上游UUID或GTID。
+- 有全平台monitor.read的用户保留自身及上游UUID，无需SQL诊断权限。
+- 没有资源授权时不返回任何目标UUID或目标元数据。
+- 投影不修改原始快照，后续有权用户仍可读取原数据。
+
+MySqlChecks由48项增至56项；连同AccessChecks 25项、DiagnosisChecks 30项，共111项通过，退出码均为0；Portal Release构建通过。隔离输出为.local/mysql-uuid-policy-artifacts，汇总为.local/mysql-uuid-policy-results.json。
+
+本次测试覆盖真实服务端投影函数和角色范围计算，没有新建运行环境用户或执行真实HTTP登录验收。变更仅为注释、测试和权限策略文档，未改变运行时字段白名单或部署服务。

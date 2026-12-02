@@ -6,6 +6,9 @@ namespace DBMonitor.Portal;
 public static class AccessProjection
 {
     // Explicit output fields: newly collected columns remain private until reviewed.
+    // identity.server_uuid identifies the already-authorized target and is monitor.read
+    // metadata. It is distinct from mysql_replication.Source_UUID, which may identify
+    // an out-of-scope upstream node and remains hidden from scoped readers below.
     static readonly Dictionary<string,string[]> Fields=new(){
         ["identity"]="server_name physical_host product_version edition is_hadr_enabled sql_time server_uuid".Split(' '),
         ["mysql_status"]="Uptime Threads_connected Threads_running Queries Questions Connections Aborted_connects Bytes_received Bytes_sent Innodb_buffer_pool_pages_total Innodb_buffer_pool_pages_free Innodb_buffer_pool_reads Innodb_buffer_pool_read_requests Innodb_row_lock_current_waits Innodb_deadlocks".Split(' '),
@@ -45,6 +48,7 @@ public static class AccessProjection
                 foreach(var row in query?["rows"]?.AsArray()??[]){
                     if(!global&&(name=="listeners"||name is "ag_replicas" or "ag_databases"&&!Local(row)))continue;
                     var clean=new JsonObject();foreach(var field in allowed)if(row?[field] is JsonNode node)clean[field]=node.DeepClone();
+                    // Diagnostic access alone does not grant cross-target topology access.
                     if(!global&&name=="mysql_replication")foreach(var field in new[]{"Source_UUID","Source_Host","Source_Port","Retrieved_Gtid_Set","Executed_Gtid_Set"})clean.Remove(field);
                     // A Listener can land on a node outside the caller's instance scope.
                     if(!global&&target["kind"]?.ToString()=="listener"&&name=="identity"){clean.Remove("server_name");clean.Remove("physical_host");}
