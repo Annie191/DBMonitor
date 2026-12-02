@@ -6,6 +6,8 @@
 
 ## 待发布
 
+- 2026-12-02：修复MySQL复制线程异常被误判为复制延迟超阈值的问题。拆分ReplicationThreadBad与ReplicationLagBad；线程停止、复制错误、线程状态不完整或延迟NULL时，对应通道的延迟判定为UNKNOWN，不触发或恢复延迟告警。增加两条规则的独立判断、多通道及触发/恢复连续采样回归；无协议、存储、权限或正式组件版本变更。
+
 - 2026-12-01：新增本地 MySQL Monitoring Adapter Demo：Windows Agent 多数据库采集分发、MySqlConnector、DPAPI 本机凭据引用、旧 Agent 能力协商、MySQL 实例配置、字段权限投影、QPS/连接/活动线程趋势、经典复制状态及延迟告警。复用 SchemaVersion 1 的 SampleBatch、HTTPS 上报、Spool、ACK、来源选择和许可控制；SQL Server 仍使用原域认证采集。增加本机隔离 MySQL 8.4.7 TLS/GTID 主从环境、启动停止工具、回归检查及浏览器故障恢复验证。修正构建依赖审计错误（MySqlConnector 2.6.2、Pkcs 10.0.13）。仅开发验证，未生成正式安装包、未发布新版本或改动客户环境；真实 SQL Server 域环境及 Ubuntu 实机仍需验收。
 
 - 2026-11-22：整理 GitHub 脱敏源码快照；排除凭据、私钥、现场配置、日志和冻结介质，替换示例环境标识及死锁实测夹具，补充源码构建与发布范围说明。没有发布新产品版本或升级在线环境。

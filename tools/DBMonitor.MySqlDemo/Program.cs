@@ -96,7 +96,7 @@ if(command=="check-live"){
  foreach(var port in new[]{23306,23307}){
   var sample=await collector.Collect(new(){Id="probe",Host="localhost",Port=port,Database="information_schema",DatabaseType="mysql",CredentialRef="mysql-demo"},CancellationToken.None);
   if(!sample.Connected||sample.Queries.Any(q=>q.Status!="ok"))throw new Exception($"Live collection failed on port {port}: "+string.Join(',',sample.Queries.Select(q=>q.Name+"="+q.Status+"/"+q.ErrorNumber)));
-  Console.WriteLine($"PASS live TLS collection {port}: {sample.Queries.Count} queries; replication bad={MySqlMetrics.ReplicationBad(sample)}");
+  Console.WriteLine($"PASS live TLS collection {port}: {sample.Queries.Count} queries; replication threads bad={MySqlMetrics.ReplicationThreadBad(sample)}; lag bad={MySqlMetrics.ReplicationLagBad(sample,60)}");
  }
  var control=new ControlStore(FileAt("control.db"));
  using var handler=new HttpClientHandler();handler.ServerCertificateCustomValidationCallback=(_,cert,_,errors)=>cert is not null&&(errors&System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch)==0&&Convert.ToHexString(cert.GetCertHash(HashAlgorithmName.SHA256))==options.ReceiverCertificateSha256;

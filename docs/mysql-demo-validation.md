@@ -96,3 +96,21 @@ MySqlDemo check-live实际完成以下10项：
 - 没有生成正式发行包、变更冻结软件版本、推送修改到公开GitHub或创建Release。
 
 现场部署前仍须完成相应支持矩阵、兼容、服务身份、备份恢复和回退验收。开发Demo测试不能替代客户生产验证。
+
+## 8. 2026-12-02：复制线程与延迟规则独立判定
+
+先增加AlertEngine回归，在修改实现前实际复现失败：SQL线程为No、延迟NULL时，mysql_replication_lag错误返回true。之后移除混合的ReplicationBad判断，拆分ReplicationThreadBad与ReplicationLagBad，并更新引擎和演示工具调用。
+
+| 同一目标的有效采样 | 线程规则Bad | 延迟规则Bad |
+|---|---|---|
+| I/O=Yes、SQL=No、延迟NULL | true | null（UNKNOWN） |
+| 两线程Yes、无复制错误、延迟61秒，阈值60秒 | false | true |
+| 两线程Yes、延迟NULL | false | null（UNKNOWN） |
+
+新增测试还覆盖：线程停止但保留数值延迟、复制错误、阈值等于60秒、多通道中有效超阈值与未知状态并存、两次线程停止不创建延迟incident，以及UNKNOWN中断延迟触发/恢复连续计数。已有延迟incident在延迟UNKNOWN时保持未恢复；两个独立有效健康样本才恢复。
+
+实际运行MySqlChecks 48项、AlertChecks 40项、FleetChecks 22项、LayeredChecks 50项、HistoryChecks 35项，共195项通过，退出码均为0。Agent、Receiver、Portal与MySqlDemo工具Release构建全部通过；旧ReplicationBad调用已清除。
+
+本次使用隔离输出目录.local/replication-rule-fix-artifacts；汇总为.local/replication-rule-fix-results.json。本次没有重启或部署正在运行的Demo，也没有重新执行真实MySQL故障注入；上述规则及生命周期验证使用合成数据和临时SQLite。前述2026-12-01记录按当时事实保留，不能把其538项计作本次重新执行。
+
+按用户要求将开发修复同步到用户Fork的demo/mysql-adapter分支；未改动批次协议、存储结构、权限或正式发行版本。

@@ -23,17 +23,37 @@ public static class MySqlMetrics
         var a=Status(current,field);var b=Status(prior,field);
         return a>=b?(a-b)/(current!.ObservedAt-prior!.ObservedAt).TotalSeconds:null;
     }
-    public static bool? ReplicationBad(TargetSnapshot? target,double? delayThreshold=null)
+    public static bool? ReplicationThreadBad(TargetSnapshot? target)
     {
         if(target?.Connected!=true)return null;
         var rows=Rows(target,"mysql_replication");if(rows is null)return null;
         bool unknown=false;
         foreach(var row in rows){
-            var io=Text(row,"Replica_IO_Running");var sql=Text(row,"Replica_SQL_Running");
-            if(io is not null&&io!="Yes"||sql is not null&&sql!="Yes"||Number(row,"Last_IO_Errno")>0||Number(row,"Last_SQL_Errno")>0)return true;
-            if(io is null||sql is null){unknown=true;continue;}
-            if(delayThreshold is not null){var delay=Number(row,"Seconds_Behind_Source");if(delay is null)unknown=true;else if(delay>delayThreshold)return true;}
+            var bad=ThreadStateBad(row);
+            if(bad==true)return true;
+            if(bad is null)unknown=true;
         }
         return unknown?null:false;
+    }
+    public static bool? ReplicationLagBad(TargetSnapshot? target,double threshold)
+    {
+        if(target?.Connected!=true)return null;
+        var rows=Rows(target,"mysql_replication");if(rows is null)return null;
+        bool unknown=false;
+        foreach(var row in rows){
+            // A stopped/failed thread cannot supply a trustworthy lag observation,
+            // even when the server retains a numeric Seconds_Behind_Source value.
+            if(ThreadStateBad(row)!=false){unknown=true;continue;}
+            var delay=Number(row,"Seconds_Behind_Source");
+            if(delay is null)unknown=true;
+            else if(delay>threshold)return true;
+        }
+        return unknown?null:false;
+    }
+    static bool? ThreadStateBad(Dictionary<string,object?> row)
+    {
+        var io=Text(row,"Replica_IO_Running");var sql=Text(row,"Replica_SQL_Running");
+        if(io is not null&&io!="Yes"||sql is not null&&sql!="Yes"||Number(row,"Last_IO_Errno")>0||Number(row,"Last_SQL_Errno")>0)return true;
+        return io is null||sql is null?null:false;
     }
 }

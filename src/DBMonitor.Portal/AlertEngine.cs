@@ -24,7 +24,9 @@ public sealed class AlertEngine(PortalSettings settings)
                 var replication=target?.Queries.FirstOrDefault(q=>q.Name=="mysql_replication");
                 foreach(var id in new[]{"mysql_replication","mysql_replication_lag"}){
                     var rule=rules.FirstOrDefault(r=>r.Id==id);if(rule is null)continue;
-                    var bad=usable?MySqlMetrics.ReplicationBad(target,id=="mysql_replication_lag"?rule.Threshold:null):null;
+                    var bad=!usable?null:id=="mysql_replication_lag"
+                        ?MySqlMetrics.ReplicationLagBad(target,rule.Threshold)
+                        :MySqlMetrics.ReplicationThreadBad(target);
                     var channels=MySqlMetrics.Rows(target,"mysql_replication");
                     var detail=channels is null?"复制状态不可用。":channels.Count==0?"未配置副本通道；不据此断言实例是主库。":string.Join("；",channels.Select(r=>$"通道 {MySqlMetrics.Text(r,"Channel_Name")??"默认"}：I/O={MySqlMetrics.Text(r,"Replica_IO_Running")}，SQL={MySqlMetrics.Text(r,"Replica_SQL_Running")}，延迟={MySqlMetrics.Text(r,"Seconds_Behind_Source")??"未知"} 秒"));
                     signals.Add(new(id,expected.Id,expected.Name,bad,null,detail,ObservedAt:replication?.ObservedAt));
