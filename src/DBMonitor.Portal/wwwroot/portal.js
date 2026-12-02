@@ -29,10 +29,11 @@ const titles = {
  alertHistory:['告警中心','ALERT HISTORY','追踪告警触发、恢复与通知结果，默认查询最近一个月。'],
  notifications:['通知配置','NOTIFICATION CHANNELS','自行配置邮件和短信网关，按级别发送触发与恢复通知。'],
  collectors:['采集状态','COLLECTORS & ADAPTERS','检查采集链路、查询可见范围和数据库接入能力。'],
- management:['接入配置','MONITORING CONFIGURATION','审批新代理接入，添加 SQL 实例或 Listener，并安排负责采集的代理。'],
+ management:['接入配置','MONITORING CONFIGURATION','审批新代理接入，添加 SQL Server / MySQL 实例，并安排负责采集的代理。'],
  diagnostics:['诊断日志','DIAGNOSTIC LOGS','定位采集、上报、配置与服务端处理中的故障。']
 };
 const queryNames = {backup_inventory:'最近成功备份',backup_history:'备份完成记录',backup_jobs:'SQL Agent 备份作业',backup_running:'运行中备份',identity:'实例身份',auth:'连接认证',instances:'实例资源',databases:'数据库状态',ag_replicas:'AG 副本',ag_databases:'AG 数据库',listeners:'Listener',blocking:'活动请求 / 阻塞',file_io_counters:'文件 I/O',performance_counters:'性能计数器',io_pending:'待完成 I/O',session_context:'会话与 SQL 上下文',deadlock_reports:'死锁事件明细',volume_capacity:'磁盘容量'};
+Object.assign(queryNames,{mysql_status:'状态计数',mysql_variables:'实例参数',mysql_replication:'经典复制',mysql_databases:'数据库清单'});
 const metrics = {qps:['MySQL QPS','queries/s','#148d80'],threadsRunning:['MySQL 活动线程','个','#548ccc'],batchRate:['批处理速率','batch/s','#148d80'],connections:['用户连接数','个','#548ccc'],memoryMiB:['SQL 进程内存','MiB','#7d83b8'],ioMiB:['磁盘 I/O 吞吐','MiB/s','#ba9051'],readLatency:['文件读延迟','ms','#478fc2'],writeLatency:['文件写延迟','ms','#d08b59'],deadlocks:['区间死锁次数','次/采样区间','#c46978'],pendingIoMs:['最长未完成 I/O','ms','#8876b9'],diskFreePercent:['最低磁盘剩余比例','%','#b5754b']};
 const badge = (text,type='ok') => `<span class="status ${type}"><span class="dot"></span>${esc(text)}</span>`;
 const usableQuery = (target,q) => {if(q?.status!=='ok')return false;if(!q.observedAt)return true;const profile=target.sampling??{},interval=['auth','listeners'].includes(q.name)?(profile.inventorySeconds??300):['databases','volume_capacity','deadlock_reports'].includes(q.name)?(profile.stateSeconds??60):(profile.performanceSeconds??15),age=(new Date(target.observedAt)-new Date(q.observedAt))/1000;return age>=-30&&age<=Math.max(45,interval*2);};
@@ -64,7 +65,7 @@ function issues() {
   const [label,type]=health(t);
   if(type==='unknown'||!t.connected){add({name:t.name,title:label,detail:type==='unknown'?'当前状态无法确定，请检查采集时间和链路。':`数据库连接未成功，错误号 ${t.errorNumber ?? '未知'}。`,type});continue;}
   for(const q of t.queries ?? [])if(q.status!=='ok')add({name:t.name,title:`${queryNames[q.name]??q.name}采集失败`,detail:`状态 ${q.status} · 错误号 ${q.errorNumber ?? '未知'}`,type:'warn'});
-  if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')add({name:t.name,title:'MySQL 复制异常',detail:'复制线程停止或返回错误；请查看集群与复制。',type:'bad'});
+  if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')add({name:t.name,title:'MySQL 复制线程异常',detail:'复制线程停止或返回错误；延迟观测单独判断，请查看集群与复制。',type:'bad'});
   for(const replica of rows(t,'ag_replicas').filter(r=>r.is_local===true))if(replica.synchronization_health_desc!=='HEALTHY'||replica.connected_state_desc!=='CONNECTED')add({name:t.name,title:'AG 副本状态异常',detail:`${replica.ag_name??'未知 AG'} · ${replica.synchronization_health_desc ?? '未知'} / ${replica.connected_state_desc ?? '未知'}`,type:'bad'});
   for(const r of rows(t,'ag_databases').filter(r=>r.is_local&&(r.is_suspended||r.synchronization_health_desc!=='HEALTHY')))add({name:t.name,title:`${r.database_name} 同步需关注`,detail:`${r.synchronization_state_desc ?? '未知'}${r.is_suspended?' · 已挂起':''}`,type:'warn'});
   const blocking=rows(t,'blocking').filter(r=>Number(r.blocking_session_id)>0);
@@ -152,10 +153,20 @@ function alerts() {
  card('当前检查结果',list.length?problemRows(list):'<div class="health-message"><div class="health-ring">✓</div><div><h3>当前检查未发现异常</h3><p>采集数据新鲜，实例与同步状态正常。</p></div></div>');
 }
 function collectors() {
- const list=targets(),fresh=list.every(t=>health(t)[1]!=='unknown'),batch=state.data?.batch;
- return card('Windows 域内采集器',`<div class="padded"><div class="info-grid"><div class="info-item"><span>采集器</span><strong>${esc(state.data?.collectorId==='@fleet'?'多代理协同':state.data?.collectorId??'—')}</strong><small class="subtext">Windows 集成身份验证</small></div><div class="info-item"><span>数据时效</span>${badge(fresh?'最近采样可用':'需要检查',fresh?'ok':'unknown')}<small class="subtext">超过 180 秒标记为过期</small></div><div class="info-item"><span>覆盖目标</span><strong>${list.length} 个</strong><small class="subtext">${instances().length} 个实例 + ${list.filter(t=>t.kind==='listener').length} 个入口</small></div></div><div class="split-stat"><span>源采集时间</span><strong>${esc(date(batch?.collectedAt))}</strong></div><div class="split-stat"><span>Ubuntu 接收时间</span><strong>${esc(date(state.data?.receivedAt))}</strong></div><div class="split-stat"><span>上报 / 管理端口</span><strong>HTTPS 10081 / HTTPS 8443</strong></div><div class="split-stat"><span>采样频率</span><strong>每轮完成后间隔 60 秒</strong></div></div>`)+
- card('查询可见范围',table(['目标','查询','状态','错误号'],list.flatMap(t=>(t.queries??[]).map(q=>`<tr><td>${esc(t.name)}</td><td>${esc(queryNames[q.name]??q.name)}</td><td>${badge(q.status,q.status==='ok'?'ok':'warn')}</td><td>${q.errorNumber??'—'}</td></tr>`)).join('')))+
- `<div class="adapter-grid"><section class="card adapter"><span class="engine-tag">SQL Server</span><h3>Windows Agent</h3><p>实例、数据库、AG、请求与性能计数器。</p>${badge('已接入')}</section><section class="card adapter"><h3>Oracle</h3><p>版本、Service Name、RAC / Data Guard 与只读账户待配置。</p>${badge('适配器待实现','unknown')}</section><section class="card adapter"><h3>MySQL</h3><p>版本、实例端点、复制通道与只读账户待配置。</p>${badge('MySQL Demo')}</section></div>`;
+ const list=targets(),batch=state.data?.batch;
+ const fresh=list.length>0&&list.every(t=>t.observedAt&&age(t)<=180&&age(t)>=-30);
+ const count=engine=>allTargets().filter(t=>(t.databaseType??'sqlserver')===engine).length;
+ const queryRows=list.flatMap(t=>{
+  const names=t.databaseType==='mysql'?['identity','mysql_status','mysql_variables','mysql_replication','mysql_databases']:(t.queries??[]).map(q=>q.name);
+  return names.map(name=>{
+   const q=t.queries?.find(q=>q.name===name),usable=q&&usableQuery(t,q)&&age(t)<=180&&age(t)>=-30;
+   const status=!q?'尚未采集':q.status!=='ok'?q.status:!usable?'数据过期':q.status;
+   return `<tr data-query="${esc(name)}" data-query-target="${esc(t.id)}"><td>${esc(t.name)}<span class="subtext">${t.databaseType==='mysql'?'MySQL':'SQL Server'}</span></td><td>${esc(queryNames[name]??name)}<span class="subtext mono">${esc(name)}</span></td><td>${badge(status,!q?'unknown':q.status!=='ok'?'warn':usable?'ok':'unknown')}</td><td>${esc(q?.errorNumber??'—')}</td><td>${esc(date(q?.observedAt??t.observedAt))}</td></tr>`;
+  });
+ }).join('');
+ return card('Windows 采集器 · SQL Server / MySQL',`<div class="padded"><div class="info-grid"><div class="info-item"><span>采集器</span><strong>${esc(state.data?.collectorId==='@fleet'?'多代理协同':state.data?.collectorId??'—')}</strong><small class="subtext">新版 Windows Agent 支持 SQL Server / MySQL 双引擎</small></div><div class="info-item"><span>数据时效</span>${badge(fresh?'最近采样可用':'等待新鲜采样',fresh?'ok':'unknown')}<small class="subtext">超过 180 秒标记为过期</small></div><div class="info-item"><span>当前范围</span><strong>${list.length} 个目标</strong><small class="subtext">${instances().length} 个实例 + ${list.filter(t=>t.kind==='listener').length} 个入口</small></div></div><div class="split-stat"><span>源采集时间</span><strong>${esc(date(batch?.collectedAt))}</strong></div><div class="split-stat"><span>Receiver 接收时间</span><strong>${esc(date(state.data?.receivedAt))}</strong></div><div class="data-note">采集周期以 Agent 已应用的配置为准，可在接入管理中查看。MySQL 每轮采集下列五组查询；空的复制通道结果表示未配置副本通道。</div></div>`)+
+ `<div class="adapter-grid"><section class="card adapter"><h3>SQL Server</h3><p>Windows 集成身份验证；采集实例、数据库、AG、请求与性能计数器。</p>${badge(count('sqlserver')?'已接入':'可接入',count('sqlserver')?'ok':'unknown')}</section><section class="card adapter"><h3>MySQL</h3><p>Agent 本机凭据与 TLS VerifyFull；采集身份、状态、参数、经典复制与数据库清单。</p>${badge(count('mysql')?'已接入 Demo':'Demo 可接入',count('mysql')?'ok':'unknown')}</section><section class="card adapter"><h3>Oracle</h3><p>规划支持，尚未实现采集适配器。</p>${badge('规划中','unknown')}</section></div>`+
+ card('采集查询与状态',table(['目标 / 引擎','查询组','状态','错误号','采集时间'],queryRows));
 }
 function render(force=false) {
  if(!pageAllowed(state.page))state.page=['overview','access','alertHistory','management','account'].find(pageAllowed)??'account';

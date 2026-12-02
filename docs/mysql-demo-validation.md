@@ -145,3 +145,23 @@ MySqlDemo check-live实际完成以下10项：
 MySqlChecks由48项增至56项；连同AccessChecks 25项、DiagnosisChecks 30项，共111项通过，退出码均为0；Portal Release构建通过。隔离输出为.local/mysql-uuid-policy-artifacts，汇总为.local/mysql-uuid-policy-results.json。
 
 本次测试覆盖真实服务端投影函数和角色范围计算，没有新建运行环境用户或执行真实HTTP登录验收。变更仅为注释、测试和权限策略文档，未改变运行时字段白名单或部署服务。
+
+## 11. 2026-12-02：Portal双引擎展示与代码可读性
+
+统一全部与MySQL筛选下的采集状态入口，展示SQL Server / MySQL能力与各自认证方式。MySQL卡片按可见配置目标显示“已接入 Demo”或“Demo 可接入”；Oracle显示规划中。五组查询固定列出中文名称、原始键、实际状态、错误号和采集时间，缺失结果显示未知；失败结果保留实际错误，空目标范围不会显示采样可用。移除固定60秒周期和Ubuntu接收时间的旧说明。
+
+接入管理的说明、安装引导及实例列表补充双引擎信息，表单按类型切换认证、权限、地址、端口与初始数据库说明；MySQL不再出现域认证或master连接提示。复制表格按通道区分线程状态与延迟观测，停止/错误/过期数据不展示保留的数值延迟。告警规则页增加两条复制规则的独立说明，并开放延迟规则的秒数阈值输入。MySqlCollector、MySqlMetrics整理缩进、代码块和长语句，未改变采集SQL或判断逻辑。
+
+本次实际验证：
+
+| 验证 | 结果 |
+|---|---|
+| MySqlChecks / AgentChecks / AlertChecks / LayeredChecks | 56 / 32 / 40 / 50项，共178项通过，退出码0 |
+| 新增check_mysql_portal_polish.py | Edge浏览器34项通过，退出码0 |
+| MySqlDemo check-live | 10项通过，退出码0；包含两个实例各五组TLS采集、AgentRunner至Receiver持久化ACK、能力协商及认证/TLS失败检查 |
+| Agent / Receiver / Portal / MySqlDemo Release构建 | 四个项目均成功，零警告、零错误 |
+| 四个修改的JavaScript文件 | node --check通过 |
+
+浏览器检查实际登录本地Demo，验证全部/MySQL两种筛选、SQL Server/MySQL表单切换、草稿字段保留、五组真实查询状态、规则控件及390像素手机宽度；没有JavaScript页面错误或页面整体横向溢出。线程停止+NULL延迟、保留61秒数值、健康线程+61秒、健康线程+NULL、无效延迟、复制错误、过期、查询权限不足/缺失及空目标使用浏览器内存中的合成快照，不保存到服务端。截图保存在.local/mysql-demo/polish-*.png，实际查看桌面采集页、桌面MySQL表单及手机复制页。
+
+本次重启本机Demo的Agent、Receiver、Portal并部署当前开发代码，保留原身份、许可、配置、凭据和数据库；两套MySQL进程与数据未重建。C#回归使用.local/portal-polish-artifacts隔离输出，汇总在.local/portal-polish-results.json。本次没有执行真实复制故障注入，也没有验证SQL Server域环境、Windows服务身份或正式安装包；旧故障演示记录不计作本次重新执行。无正式发行版本变化，代码同步用户Fork同一开发分支。
