@@ -1,6 +1,6 @@
 # MySQL Monitoring Adapter Demo
 
-状态：开发Demo，最初完成于2026-12-01，2026-12-02修订复制告警与Portal双引擎演示，尚未正式发行。产品所有权声明及原有冻结交付保持不变。按用户要求，代码同步到用户Fork的 `demo/mysql-adapter` 分支。
+状态：开发Demo，最初完成于2026-12-01，2026-12-03补充旧Agent回退兼容，尚未正式发行。产品所有权声明及原有冻结交付保持不变。按用户要求，代码同步到用户Fork的 `demo/mysql-adapter` 分支。
 
 本任务以用户提供的面试 Demo 说明为依据，使用 **Windows Agent**，优先完成基础接入与经典复制。仓库早期总体设计中的 Linux Worker、PostgreSQL、React 重构不属于本次范围。
 
@@ -25,15 +25,23 @@ flowchart LR
 
 历史 `SqlTarget` 类型名称暂时保留，增加 `databaseType`、`credentialRef`；缺省仍为 `sqlserver`。`TargetSnapshot` 增加同样默认值的引擎字段。批次版本仍为 1，路径和 ACK 未重写。
 
-新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。
+新版 Agent 拉配置时声明 `X-DBMonitor-Engines: sqlserver,mysql`；未声明的旧 Agent 只收到 SQL Server 目标。Receiver 独立校验目标 ID、端点、类型及引擎；MySQL 不能伪装 Listener 绕过实例额度。改变已有对象的引擎必须创建新 ID，以免混用历史。Portal编辑已有实例时禁用数据库类型并提示创建新监控标识；保存及返回编辑草稿时保留原类型、凭据引用和连接参数。新增实例仍可切换数据库类型。
 
-Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入新增的collector_engines表，不增加配置Revision，不修改设备令牌或旧配置。
+Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入collector_engines表；已注册Agent首次确认能力或已知引擎集合变化时，在同一事务中递增一次全局Revision，并写入collector_engines_changed审计，不修改设备令牌或目标配置。
+
+集合按已知引擎去重并忽略顺序/大小写；等价请求、重复心跳仅更新时间，不递增Revision。未审批登记的能力变动不刷新全局配置，审批本身会递增Revision。首次确认也递增，是为了处理“缓存来自支持MySQL的版本，但Server还没有该Agent能力记录”的迁移情况。能力与Revision同步提交；并发相同声明只使Revision增加一次，许可暂停不阻断这项缓存失效元数据更新，也不会解除许可暂停。
 
 接入管理的Agent列表、实例选择框和审批页展示能力。新选MySQL采集来源时，不支持或未确认的Agent不可选；首选与备用代理都要满足能力要求。切换类型后保留的不兼容勾选会提示并阻止启用保存，服务端在同一配置事务内再次校验；代理审批绑定也不能绕过。能力回退不会自动删除目标、改绑或重写历史，Receiver下次下发会按当前请求声明过滤；已有目标仍可先停用或改用兼容来源。能力与在线状态分别展示，声明支持不代表账户、TLS或连接已经成功。
 
+审批使用最终的“原有代理 + 新代理”目标列表校验，已有来源能力回退或尚未确认时也会拒绝，且不会部分写入其他目标、激活设备令牌或增加Revision。若需用新Agent替换不兼容的旧来源，可先不绑定目标批准新Agent，再在实例配置中替换原来源。审批保留目标原有启停状态。
+
 部署此修复需同步更新Receiver和Portal；现有新版Agent已发送该请求头，无需仅为上报能力再次升级。旧Agent仍能采集SQL Server，只有需要MySQL时才升级。Server更新后能力初始为空，等待Agent下一次配置请求/心跳后刷新接入管理。控制库自动增建能力表，既有配置和历史保留。
 
-Agent同步配置不仅比较Revision，还比较启停、采样周期、许可、能力版本及目标record值列表。同一Revision下Receiver按能力增减MySQL目标，也会更新assignment.json和当前采集配置；等值目标列表不会重复写缓存。这项修复需要运行包含修复的Agent，不能改变已经部署的旧二进制本身的行为。
+新版Agent同步配置仍比较Revision、启停、采样周期、许可、能力版本及目标record值列表；同Revision下其他响应差异也能更新缓存。2026-12-03起，Server还会在能力变化时递增Revision，让只比较Revision等旧字段的SQL Server-only Agent在首次成功拉配置时也替换混合缓存；不要求旧二进制包含Targets比较修复。
+
+全局Revision方案的成本是：每次真实能力变化，其他Agent在各自下一次拉配置时也看到一次新Revision，可能重写等价缓存；其目标、身份、凭据与采样周期保持不变。当前上限100个Agent，正常配置拉取间隔60秒；不会因每次心跳持续广播。首次升级Server、已注册Agent能力记录为空时，每个Agent首次确认各递增一次，因此管理表单可能需要刷新后重新保存。此处评估为协议行为和回归验证，未声称完成百Agent性能压测。
+
+回退操作须先停Agent再替换二进制，保留原数据目录并确保能成功访问含本次修复的Receiver。离线旧二进制无法获得新Revision，仍可能读取旧缓存；离线回退前应先备份数据目录，仅备份移走DataDirectory下的assignment.json，再启动旧Agent，待Receiver可达并下发SQL Server配置后恢复采集。不要清空身份、凭据、许可或Spool。该离线限制不能只靠服务器修改消除。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 
@@ -43,7 +51,7 @@ Agent同步配置不仅比较Revision，还比较启停、采样周期、许可�
 
 | 能力 | 当前行为 |
 |---|---|
-| 支持范围 | 代码限定 Oracle MySQL 8.0.22+ 的 8.x 系列；真实验证为 Windows MySQL Community 8.4.7。8.0其他小版本、Linux部署、云数据库需另行验证；MariaDB、9.x明确不声称支持 |
+| 支持范围 | MySQL 8.x（8.0.22+，主要验证 8.4）。代码仅接受 Oracle MySQL 8.x且最低为8.0.22；真实验证为 Windows MySQL Community 8.4.7。其他8.x版本、Linux部署、云数据库需另行验证；MySQL 9.x和MariaDB不在支持范围 |
 | identity | UUID、版本、主机、版本说明 |
 | mysql_status | Uptime、连接数、活动线程、Queries/Questions等固定状态项及有限InnoDB基础计数 |
 | mysql_variables | max_connections、read_only、super_read_only、gtid_mode |
@@ -62,12 +70,18 @@ SQL Server继续使用原SqlCollector和域服务身份。MySQL专属规则不�
 
 Portal演示入口：
 
-- 「接入配置 → 接入管理」选择数据库类型后，表单会切换认证、权限、端口及初始数据库说明。SQL Server使用域服务身份；MySQL使用每台Agent本机的凭据引用与TLS，不在Portal填写数据库密码。
+- 「接入配置 → 接入管理」新增实例时选择数据库类型，表单会切换认证、权限、端口及初始数据库说明；编辑已有实例时类型不可切换，更换类型需创建新监控标识。MySQL选项及采集器卡片明确标注“MySQL 8.x（8.0.22+，主要验证 8.4）”，表单同时提示9.x和MariaDB不在支持范围。SQL Server使用域服务身份；MySQL使用每台Agent本机的凭据引用与TLS，不在Portal填写数据库密码。
 - 「采集状态」在全部或MySQL范围均展示双引擎能力卡片。MySQL有配置目标时显示“已接入 Demo”；五组查询分别显示名称、原始查询键、状态、错误号及采集时间，未取得结果的组显示“尚未采集”。卡片表示已配置的接入范围，连接和采集是否成功以下方实际结果为准。
 - 「集群与复制」分别展示每个通道的线程状态和延迟观测；线程停止、复制错误、过期或延迟无效时显示未知。数字延迟只是有效读数，是否产生“复制延迟偏高”事件由独立告警规则的阈值和连续次数决定。
 - 「告警中心 → 告警规则」中，MySQL复制线程异常使用固定状态判断，复制延迟偏高可编辑秒数阈值。Oracle仍处于规划阶段。
 
 首页“需要关注的实例”和“当前检查结果”合并当前采样与服务端未恢复的MySQL复制告警，包含线程及延迟两条规则，不在浏览器重算阈值。服务端Overview提供按权限过滤的activeChecks完整清单；即使同一目标另有更严重告警，延迟告警也不会被代表记录遮住。第一次健康采样后，未恢复告警仍展示；服务端确认恢复后才移除。告警读取失败/过期或旧Server缺少清单时显示覆盖说明，前端不把读取失败当作恢复。
+
+activeChecks专供MySQL复制逐条检查，仅返回mysql_replication、mysql_replication_lag两条规则的全部未恢复记录，并保留目标权限过滤；不增加分页、数量或最近一个月的截断。其他规则由通用attention摘要、计数和告警中心的分页查询呈现。将来如扩展全引擎逐条列表，需另行设计按目标获取或分页接口。
+
+首页与当前检查共用同一覆盖状态：即使旧Server有attention代表摘要，缺少activeChecks也显示“暂未提供完整活动告警清单，无法确认全部未恢复告警”，并保留已有代表记录。缺少摘要、读取失败或数据过期同样显示不完整/警告提示；只有活动清单和摘要均完整、及时且为空，首页才确认“当前可见对象没有未恢复告警”。
+
+复制观测采用三态：已知线程停止或复制错误为BAD，当前检查显示“复制线程异常”；NULL/无效延迟、缺失线程字段或不可用复制查询为UNKNOWN，首页和当前检查显示“复制观测不完整”及灰色未知标识；有效健康状态和独立实例的空通道结果为OK，不进入问题列表。UNKNOWN是采样观测问题，不绑定新的incident，本身不触发复制线程或延迟告警。若先前已有服务端未恢复告警，它与当前UNKNOWN分别展示，直到服务端根据有效采样确认恢复。断连、目标过期等继续使用原有链路/时效分类。
 
 ## 3. 凭据与最小权限
 
@@ -157,11 +171,17 @@ python tests/check_mysql_demo.py
 
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
 
+`python tests/check_target_engine_form.py`验证已有SQL Server/MySQL实例的类型锁定、禁用控件的提交载荷、编辑草稿返回、新增类型切换及版本提示。该脚本加载工作区JavaScript并拦截目标保存请求，提交只返回浏览器合成配置，不改写运行环境中的实例或凭据；依赖同一套本地Demo、Playwright和Edge。
+
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
+
+旧二进制缓存行为回归使用`.local/dotnet/dotnet.exe run --project tests/DBMonitor.LegacyRollbackChecks -c Release`。它单独编译初始源码提交6bbf68e中未改动的AgentRunner与Models，校验哈希及原始依赖，使用同一数据目录复用新版Assignment；SQL执行和HTTP响应使用夹具，不访问数据库或假称验证历史安装介质。负例复现同Revision/离线保留MySQL缓存，正例确认能力变化后的Revision能使真正旧Runner替换缓存。
 
 最新真实复制故障验收使用`python tests/check_mysql_replication_live.py`：先确认正常，再停止SQL线程核对线程告警与延迟UNKNOWN，恢复后检查第一个健康采样仍未恢复、第二个独立健康采样才恢复。随后用副本测试表的短时读锁阻塞一次主库探针写入，制造实际延迟并验证服务端延迟告警、首页和当前检查展示；再核对延迟UNKNOWN不会恢复已有告警，最终用两次健康采样恢复。仅操作固定localhost:23306/23307及dbmonitor_demo.probe，阈值不变；锁最多三分钟且连接结束会释放，线程在finally恢复。不得用于其他环境。明细和二进制SHA256保存到忽略目录`.local/mysql-demo/replication-live-validation.json`。
 
 `python tests/check_mysql_active_checks.py`是单独的浏览器响应夹具回归，覆盖两条活动告警同时展示、权限、恢复移除及旧Server提示，不做真实故障；它的结果不计作真实MySQL注入证据。
+
+`python tests/check_mysql_unknown_checks.py`验证UNKNOWN在全部/MySQL范围的首页、当前检查、灰色标识及与历史活动告警并存的展示；该脚本仅使用浏览器响应夹具，并在浏览器中加载工作区JavaScript/CSS，不部署运行环境、不提交配置或制造复制故障。已有Portal和活动清单浏览器回归也加载工作区的portal.js、mysql-ui.js、attention-ui.js，以检查本地源代码改动。
 
 ## 6. 可选Docker实验环境
 

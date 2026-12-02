@@ -18,6 +18,8 @@ Reject("credential reference rejects traversal",()=> (target with{CredentialRef=
 Reject("MySQL cannot disable certificate verification",()=> (target with{TrustServerCertificate=true}).Validate());
 Reject("MySQL cannot masquerade as free Listener",()=> (target with{Kind="listener"}).Validate());
 Check("supported versions scoped explicitly",MySqlCollector.VersionSupported("8.4.7")&&MySqlCollector.VersionSupported("8.0.44-commercial")&&!MySqlCollector.VersionSupported("10.11.2-MariaDB")&&!MySqlCollector.VersionSupported("8.0.21"));
+Check("MySQL 8.x minimum is exactly 8.0.22",MySqlCollector.VersionSupported("8.0.22")&&!MySqlCollector.VersionSupported("8.0.21"));
+Check("MySQL 9.x remains explicitly unsupported",!MySqlCollector.VersionSupported("9.0.0")&&!MySqlCollector.VersionSupported("9.6.1"));
 var collector=new MySqlCollector(new FakeFactory());
 var collected=await collector.Collect(target,CancellationToken.None);
 Check("collector returns native engine and all five bounded query groups",collected.Connected&&collected.DatabaseType=="mysql"&&collected.Queries.Count==5);
@@ -59,10 +61,10 @@ var root=Path.GetFullPath(Path.Combine(".local","mysql-checks",Guid.NewGuid().To
 var control=new ControlStore(Path.Combine(root,"control.db"));
 control.SaveCollector(new("agent","Agent"),0,false,"test");
 control.RecordEngineCapabilities("agent","sqlserver,mysql");
-control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),1,"test");
+control.SaveTarget(new("mysql","MySQL","test","localhost",23306,"information_schema","instance",false,true,["agent"],"agent","mysql","lab"),control.Read().Revision,"test");
 Check("legacy Agent gets no MySQL assignment",control.Assignment("agent",false).Targets.Count==0);
 Check("capable Agent gets credential reference only",control.Assignment("agent",true).Targets.Single().CredentialRef=="lab");
-Reject("existing target cannot change engines",()=>control.SaveTarget(control.Read().Targets.Single() with{DatabaseType="sqlserver",CredentialRef=null},2,"test"));
+Reject("existing target cannot change engines",()=>control.SaveTarget(control.Read().Targets.Single() with{DatabaseType="sqlserver",CredentialRef=null},control.Read().Revision,"test"));
 var scoped=new AccessContext(new("user","reader","Reader","","active",false,null,1,[new("reader","target",["mysql"])],true),AccessCatalog.Defaults(),[new("mysql","MySQL","environment",true)]);
 var sensitive=current with{Queries=[new("mysql_replication","ok",null,[new(){["Channel_Name"]="demo",["Replica_SQL_Running"]="Yes",["Source_Host"]="hidden-upstream",["Source_User"]="secret-user",["Source_Password"]="secret-password"}]),new("unreviewed_query","ok",null,[new(){["value"]="hidden"}])]};
 var projected=JsonSerializer.Serialize(AccessProjection.Snapshot(new{batch=new SampleBatch(1,Guid.NewGuid(),"agent","live",now,[sensitive]),expectedTargets=new[]{new PortalTarget("mysql","MySQL","localhost:23306","instance","test","mysql")}},scoped),Wire.Json);

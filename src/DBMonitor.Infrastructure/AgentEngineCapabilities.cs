@@ -22,15 +22,31 @@ public sealed partial class ControlStore
         var engines = ParseEngineDeclaration(declaration);
         using var db = Open();
         using var tx = db.BeginTransaction();
+        var configuration = Read(db, tx);
+        var registered = configuration.Collectors.Any(c => c.Id == collector);
         if (Rows(db, tx, "SELECT id FROM collector_retirements WHERE id=$id", ("$id", collector)).Count > 0
-            || !Read(db, tx).Collectors.Any(c => c.Id == collector)
+            || !registered
                 && Rows(db, tx, "SELECT collector_id FROM enrollments WHERE collector_id=$id AND status='pending'", ("$id", collector)).Count == 0)
         {
             throw new ArgumentException("代理不存在或已删除。");
         }
+        var previous = Rows(db, tx, "SELECT engines FROM collector_engines WHERE collector_id=$id", ("$id", collector)).FirstOrDefault();
+        var changed = previous is null || !JsonSerializer.Deserialize<string[]>((string)previous["engines"]!)!
+            .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(engines);
         var result = new AgentEngineCapability(collector, DateTimeOffset.UtcNow, engines);
         Run(db, tx, "INSERT INTO collector_engines VALUES($id,$time,$engines) ON CONFLICT(collector_id) DO UPDATE SET observed_at=excluded.observed_at,engines=excluded.engines",
             ("$id", collector), ("$time", Time(result.ObservedAt)), ("$engines", JsonSerializer.Serialize(engines)));
+        if (registered && changed)
+        {
+            // Old binaries compare Revision rather than target values. First
+            // reports must also invalidate caches predating capability storage.
+            // This metadata-only update remains available while licensing pauses
+            // collection; it never edits targets, credentials or agent identity.
+            var next = configuration with { Revision = checked(configuration.Revision + 1) };
+            Run(db, tx, "UPDATE configuration SET json=$json WHERE id=1", ("$json", JsonSerializer.Serialize(next, DBMonitor.Contracts.Wire.Json)));
+            Run(db, tx, "INSERT INTO control_audit(time,actor,action,subject,revision) VALUES($time,$actor,'collector_engines_changed',$id,$revision)",
+                ("$time", Time(result.ObservedAt)), ("$actor", "agent:" + collector), ("$id", collector), ("$revision", next.Revision));
+        }
         tx.Commit();
         return result;
     }

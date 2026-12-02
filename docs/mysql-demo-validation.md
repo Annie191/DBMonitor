@@ -218,3 +218,73 @@ Overview补充按alerts.read范围过滤的activeChecks，返回全部未恢复�
 真实测试从运行中的Portal读取快照/API，并以只读SQLite核对conditions.LastSample、GoodCount与incident状态，不构造采样或直接写入告警数据库。真实输出.local/mysql-demo/replication-live-validation.json保存逐次观测、两次恢复的原始时间戳、规则配置及实际Agent/Receiver/Portal二进制SHA256。截图live-thread-stopped.png、live-lag-active.png、live-lag-homepage.png保存在同一忽略目录；已查看延迟活动页和首页截图。专用表锁已释放，SQL线程已恢复，没有修改阈值或外发通知配置。
 
 补充验证：OverviewChecks 17项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项、FleetChecks 22项，共173项通过；浏览器活动清单夹具11项、既有Portal回归34项通过。连同真实MySQL故障20项，本次共238项，退出码均为0。三份修改的JavaScript语法检查通过。C#隔离输出.local/live-replication-artifacts，结果汇总.local/live-replication-results.json。夹具结果与真实故障结果分别记录，不将历史检查重复计入本次。验证范围仍为本地Windows控制台Agent/MySQL 8.4.7，不包含SQL Server域环境、Ubuntu实机或正式Windows服务安装验收；无正式版本发布。
+
+## 15. 2026-12-03：真正SQL Server-only旧Runner的缓存回退兼容
+
+实际复现：使用初始源码提交6bbf68eda902e23094ff0dfc8195dc612d1630a4中未经修改的AgentRunner.cs及Models.cs编译独立测试进程。混合缓存包含SQL Server和MySQL，Receiver响应仅SQL Server但Revision不变时，旧Runner确实忽略Targets差异，分发并上传了mysql目标ID。该进程未引用当前Agent/Contracts程序集；baseline.json记录两个冻结源文件和六个未改变链接依赖的SHA256，测试逐一校验。SQL采集器和HTTP响应是夹具，缓存读取、旧比较、分发、Spool及ACK路径均运行原始旧Runner；不把当前Runner缺少Header的模拟计作本项证据。
+
+随后新增服务端回退正例，修改前实际失败于“SQL-only rollback advances server revision exactly once”。修复RecordEngineCapabilities：在同一SQLite事务中比较已知引擎集合，已注册Agent首次确认能力或集合真正变化时，递增一次全局Revision并写collector_engines_changed审计。顺序、大小写、重复项和忽略的未知引擎不造成重复递增，日常相同声明只更新时间；待审批身份不递增全局Revision。首次确认也递增，覆盖缓存来自MySQL版本但Server尚无能力记录的迁移。许可过期仍允许该缓存失效元数据更新，采集许可保持暂停。
+
+正例复用负例的同一数据目录：旧Runner收到新Revision后替换assignment.json，只分发/上传SQL Server目标，数据库日志目标列表不再包含mysql，过时MySQL Spool被旧Runner原有过滤逻辑移除；身份及本机凭据引用标记保持不变。测试同时确认License、SamplingVersion和DatabaseLogVersion未变化，成功更新确实依赖Revision。另验证无前次能力记录的迁移、8个并发等价回退请求只递增一次且仅一条审计；其他Agent仅收到一次Revision变化，目标内容不变。保留新版Targets值比较作为额外防线。
+
+刷新成本：一次真实能力变化使其他Agent在下一次配置拉取时也读取新Revision并可能重写相同缓存，不更改其目标/凭据/周期。当前上限100个Agent、正常拉取间隔60秒；首次Server升级且记录为空时，每个已注册Agent首次确认各递增一次，管理表单可能需刷新重试。没有将该协议分析或并发回归描述为百Agent性能压测。
+
+实际验证结果：LegacyRollbackChecks 28项（包含冻结源码/依赖完整性及原始旧Runner流程）、EngineCapabilityChecks 35项、AgentChecks 32项、MySqlChecks 69项、EnrollmentChecks 40项、FleetChecks 22项、CollectorDeletionChecks 29项、LicenseChecks 39项、AccessChecks 25项、DiagnosisChecks 30项，共349项通过，退出码均为0。Receiver和Portal隔离Release构建零警告、零错误；Agent及两个回归程序随测试编译通过。输出与汇总分别为.local/legacy-rollback-artifacts和.local/legacy-rollback-results.json，修复前失败日志.local/legacy-rollback-before.log。
+
+边界：此修复要求旧Runner首次成功获取更新后的Receiver配置。独立离线负例确认旧二进制在Receiver不可达时仍会沿用旧混合缓存；服务器无法改变其本地离线行为。离线回退前必须先停Agent、备份数据目录，仅备份移走DataDirectory/assignment.json；不要清空身份、凭据、许可或Spool。未验证历史发行安装介质、真正SQL连接、Windows服务回退或客户现场环境。本次没有重启/部署运行中的本机Demo、执行复制故障注入或重新导出上一轮审查包；原审查包仍对应其清单中的d21462b。无协议字段、存储结构或正式版本变化，代码同步用户Fork的demo/mysql-adapter开发分支。
+
+## 16. 2026-12-03：审批校验最终全部MySQL绑定来源
+
+先在EngineCapabilityChecks增加回归，修复前实际失败于“approval validates existing downgraded MySQL collectors as well as new Agent”：已有modern来源回退为仅SQL Server，新pending-new来源明确支持MySQL，同时选择SQL和MySQL两个目标，旧审批路径仍可接受不合法的最终MySQL绑定。
+
+修复ApproveEnrollment，先构造包含全部原有来源与新来源的updatedTargets，对所选目标的完整Collectors校验后，将同一目标列表交给配置保存。保留既有启停状态、首选来源及原事务边界；能力检查仍覆盖被选择的停用目标，审批不会自动启用它。新增5项检查，覆盖已有来源不支持/缺失能力记录的拒绝、多目标配置及Revision不变、新设备保持pending且不能通过采集认证、无成功审批审计。已有来源恢复MySQL能力后，审批能够正常成功。
+
+本次实际运行EngineCapabilityChecks 40项、EnrollmentChecks 40项、FleetChecks 22项、LicenseChecks 39项、LegacyRollbackChecks 28项，共169项通过，退出码均为0；Portal隔离Release构建零警告、零错误。输出.local/approval-bindings-artifacts，结果汇总.local/approval-bindings-results.json，修复前失败日志.local/approval-bindings-before.log。测试使用合成控制库及原有旧Runner回归，不访问真实数据库或新增实际运行环境账号。
+
+本次没有部署或重启本机Demo，也没有重新执行浏览器、MySQL故障或正式安装包验收；更新Portal及其Infrastructure程序集后生效。未修改Agent/Receiver协议、数据库结构、权限定义、既有历史或正式版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 17. 2026-12-03：复制UNKNOWN进入明确的观测问题列表
+
+核对后确认，原代码的通用health分支已能把部分NULL延迟分类为unknown并加入列表，但使用“复制延迟未知”等通用条目与采集链路说明，不具备统一的观测问题类别；缺少复制查询且其他查询成功时，还可能被分类为正常。新增浏览器回归在修复前实际失败于“all NULL delay appears as incomplete observation”，没有把原有部分UNKNOWN已经进入列表的行为误写为完全缺失。
+
+MySqlUI新增currentIssue统一三态映射：BAD沿用mysql_replication线程故障问题，UNKNOWN生成独立的mysql_replication_observation检查项和“复制观测不完整”说明，OK不进入问题列表。portal.js使用该映射；缺失/不可用复制查询不再因queryOk前置条件而被跳过。UNKNOWN条目没有告警规则ID或incident身份，不新增写请求；已有未恢复告警继续单独展示。断连、过期及链路失败保持原分类。灰色标记和顶部说明明确区分未知、故障和时效问题。
+
+新增check_mysql_unknown_checks.py，21项通过：全部/MySQL范围的首页与当前检查、NULL延迟、缺失线程/复制查询、权限失败查询、BAD/UNKNOWN优先级、健康及独立实例、过期、已有延迟告警并存、灰色样式、手机宽度、无写请求和无JavaScript错误。截图mysql-unknown-current-desktop.png和mysql-unknown-current-mobile.png保存在.local/mysql-demo，已实际查看。延迟NULL与并存告警均为浏览器内存夹具，不是本轮真实数据库故障。
+
+check_mysql_active_checks.py 11项、check_mysql_portal_polish.py 34项回归通过；两份脚本改为在测试浏览器中加载工作区portal.js/mysql-ui.js，不依赖运行Demo是否已部署这些静态文件。MySqlChecks 69项与AlertChecks 40项通过，包含线程健康+NULL延迟保持线程规则false、延迟规则null，以及UNKNOWN不会触发或恢复延迟incident的后端回归。本次共175项，退出码均为0；两个修改JavaScript语法检查通过。
+
+本次未部署/重启Demo、修改服务端告警逻辑或规则、执行真实复制故障。更新Portal静态资源后生效。C#隔离输出.local/mysql-unknown-artifacts，结果.local/mysql-unknown-results.json；浏览器日志.local/mysql-unknown-check_*.log及修复前记录.local/mysql-unknown-before.log。未改变协议、存储、权限或正式发行版本；代码同步用户Fork的demo/mysql-adapter分支。
+
+## 18. 2026-12-03：首页与当前检查共用告警覆盖状态
+
+先补充“meta.attention存在但meta.activeChecks缺失”的首页回归，修改前实际失败于“homepage detects attention without complete activeChecks”。原checkNotice已提示缺少完整清单，而renderCard仍使用独立的旧判断，并可能在代表摘要为空时确认“没有未恢复告警”。
+
+新增私有coverageStatus，checkNotice和renderCard共用其提示、警告样式和完整性结果。权限、读取失败、加载中、缺少活动清单、缺少摘要、检测/摘要过期和完整状态由一处判断；模型在摘要非数组时安全降级。旧Server已有代表告警保留展示，但明确无法确认完整覆盖；完整性不足或读取异常时，不显示“当前可见对象没有未恢复告警”的确认。活动清单与摘要完整、及时且均为空时，原确认仍可正常出现。
+
+check_mysql_active_checks.py由11项增至20项，新增首页缺少activeChecks、两页提示一致、无错误空告警确认、警告样式、旧代表记录保留、异常摘要类型、过期、完整空清单及读取失败检查。连同UNKNOWN浏览器21项与Portal浏览器34项，共75项全部通过，退出码0；attention-ui.js语法检查通过。三份浏览器脚本均加载工作区portal.js/mysql-ui.js/attention-ui.js，覆盖本轮源代码，未依赖运行Demo的旧静态文件。日志.local/alert-coverage-check_*.log，修复前记录.local/alert-coverage-before.log。
+
+本次是浏览器响应夹具回归，没有启动真正的旧版Server、修改服务端数据、部署/重启Demo或执行MySQL故障；更新Portal静态资源后生效。未修改告警规则、服务端协议、存储或正式发行版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 19. 2026-12-03：activeChecks限定MySQL复制规则
+
+先调整OverviewChecks混合告警夹具，修复前实际失败于“active checks exclude unrelated SQL Server and MySQL rules”。原查询未按规则过滤，会把大量无关活动记录传输给只消费两条复制规则的前端。
+
+将activeChecks独立查询改为显式rule_id IN ('mysql_replication','mysql_replication_lag')，同时保留resolved_at IS NULL、原目标权限过滤、排序及最小返回字段。没有增加分页、数量上限或最近一个月截断，全部未恢复的匹配复制告警继续返回。原attention、counts、targets及告警中心Search查询未收窄；其他数据库/规则的摘要和告警历史继续按原范围工作。
+
+OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一MySQL目标的query告警与已恢复延迟记录，验证只返回两条复制规则；保留73条未恢复MySQL复制记录，包含45天前记录和第70个批量目标，证明没有50行/近期截断。目标范围及空权限范围仍有效，通用摘要保留其他规则，同一MySQL目标的总活动计数仍含query告警。
+
+本次实际运行OverviewChecks 19项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项，共153项通过，退出码0；Portal隔离Release构建零警告、零错误。输出.local/active-checks-scope-artifacts，结果.local/active-checks-scope-results.json，修改前记录.local/active-checks-scope-before.log。
+
+本次使用合成告警和临时SQLite，没有部署/重启本机Demo或重新执行浏览器、真实MySQL故障及性能压测；更新Portal后生效。保持返回字段形状、权限边界、存储结构与正式版本，明确activeChecks内容收敛为MySQL复制规则；代码同步用户Fork的demo/mysql-adapter分支。
+
+## 20. 2026-12-03：已有实例锁定引擎及MySQL版本范围
+
+先增加编辑已有SQL Server实例的浏览器回归，修复前实际失败于“existing SQL Server engine chooser is disabled”。Portal现在禁用已有实例的数据库类型选择，并提示更换类型需创建新监控标识；新增实例仍可切换SQL Server/MySQL并采用对应默认端口和初始数据库。
+
+禁用控件不会进入FormData，因此readTarget从已有配置保留原类型，再据此处理凭据引用和TLS字段。回归检查提交载荷中SQL Server的Listener类型、自定义端口/数据库及证书选项，以及MySQL的类型、凭据引用和自定义连接参数；同时覆盖强制派发类型变更事件时不重置原连接，以及跳转Agent登记再取消返回时保留MySQL编辑草稿。服务端禁止原监控标识更换引擎的校验保持不变。
+
+数据库类型选项、MySQL表单提示、采集器卡片及Demo文档统一标注“MySQL 8.x（8.0.22+，主要验证 8.4）”；表单与文档明确MySQL 9.x和MariaDB不在支持范围。版本判定代码未扩展，新增8.0.22接受、8.0.21拒绝及9.x拒绝的边界回归。既有真实数据库验证仍为Windows MySQL Community 8.4.7，本轮没有实际运行其他MySQL版本。
+
+本次实际运行check_target_engine_form.py 16项、check_mysql_portal_polish.py 34项、MySqlChecks 71项，共121项通过，退出码均为0；management.js与portal.js的Node语法检查通过。两份浏览器脚本均加载工作区JavaScript；新表单测试使用合成目标及代理，并拦截保存请求返回合成配置，没有向运行环境保存实例。已查看.local/mysql-demo/locked-mysql-engine-form.png，确认禁用类型、原连接参数及两项提示显示正常。
+
+修复前记录.local/target-engine-before.log，浏览器日志.local/target-engine-check_target_engine_form.py.log和.local/target-engine-check_mysql_portal_polish.py.log，C#日志.local/target-engine-MySql.log，隔离编译输出.local/target-engine-artifacts。本轮未部署或重启本机Demo、执行真实复制故障或制作正式安装包；更新Portal静态资源后生效。未改变数据库支持实现、协议、存储结构及正式版本，代码同步用户Fork的demo/mysql-adapter分支。

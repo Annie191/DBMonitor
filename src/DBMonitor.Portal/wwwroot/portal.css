@@ -43,3 +43,5 @@
 .attention-empty span{display:block;font-size:12px;color:#7b8fa0;margin-top:8px}
 .attention-more{padding:10px 20px;border-top:1px solid #e9eef3;text-align:center}
 @media(max-width:760px){.attention-row{align-items:stretch;flex-direction:column;gap:12px}.attention-actions{flex-direction:row;flex-wrap:wrap}.attention-list{max-height:600px}}
+
+.event .dot.unknown{background:var(--muted)}

@@ -2,7 +2,8 @@
 const MySqlUI = (() => {
  const list = () => targets().filter(t => t.databaseType === 'mysql');
  const yes = value => value === true || value === 1 || value === '1' || value === 'ON';
- const available = t => !state.error && t.connected && age(t) <= 180 && age(t) >= -30 && queryOk(t, 'mysql_replication');
+ const fresh = t => !state.error && t.connected && age(t) <= 180 && age(t) >= -30;
+ const available = t => fresh(t) && queryOk(t, 'mysql_replication');
 
  function role(t) {
   if (!queryOk(t, 'mysql_replication') || !queryOk(t, 'mysql_variables')) return '角色未知';
@@ -35,6 +36,20 @@ const MySqlUI = (() => {
   return channels.length ? ['复制线程运行', 'ok'] : ['未配置副本通道', 'ok'];
  }
 
+ function currentIssue(t) {
+  if (!fresh(t)) return null;
+  const [label, type] = status(t);
+  if (type === 'ok') return null;
+  if (type === 'bad') return {
+   title: 'MySQL 复制线程异常', ruleId: 'mysql_replication', type,
+   detail: '复制线程停止或返回错误；延迟观测单独判断，请查看集群与复制。'
+  };
+  return {
+   title: 'MySQL 复制观测不完整', checkId: 'mysql_replication_observation', type: 'unknown',
+   detail: `${label}；请检查复制查询、线程字段及延迟读数。当前观测不足，未据此判定复制故障。`
+  };
+ }
+
  function objects() {
   return card('MySQL 实例', table(['实例 / 地址', '状态', '版本', '角色', '连接数 / 活动线程', '运行时间'], list().map(t =>
    `<tr><td><button class="instance-link" data-target="${esc(t.id)}">${esc(t.name)}</button><span class="subtext">${esc(t.endpoint)}</span></td><td>${badge(...health(t))}</td><td>${esc(rows(t, 'identity')[0]?.product_version ?? '—')}</td><td>${esc(role(t))}</td><td>${fmt(rows(t, 'mysql_status')[0]?.Threads_connected)} / ${fmt(rows(t, 'mysql_status')[0]?.Threads_running)}</td><td>${fmt(rows(t, 'mysql_status')[0]?.Uptime)} 秒</td></tr>`).join('')));
@@ -59,5 +74,5 @@ const MySqlUI = (() => {
   if (state.page === 'performance') return card(`${esc(t?.name ?? 'MySQL')} · 性能`, historyControls() + '<div class="data-note">QPS = ΔQueries / 实际秒数。重启、来源切换、计数器重置和采样缺口会中断曲线。</div>') + `<div class="grid-equal">${['qps', 'connections', 'threadsRunning'].map(performanceCard).join('')}</div>`;
   return (state.page === 'overview' ? engineCards() + AttentionUI.render() : '') + objects() + topology() + (state.page === 'inventory' ? card('可见 schema', table(['名称', '字符集', '排序规则'], rows(t, 'mysql_databases').map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.character_set)}</td><td>${esc(row.collation_name)}</td></tr>`).join(''))) : '');
  }
- return {render, topology, status, threadStatus, lagObservation};
+ return {render, topology, status, currentIssue, threadStatus, lagObservation};
 })();

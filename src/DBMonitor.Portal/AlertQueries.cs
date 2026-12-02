@@ -20,11 +20,20 @@ public sealed partial class AlertStore
             SELECT id,target_id,title,rule_id,severity,active_count,active_since FROM active WHERE priority=1
             ORDER BY CASE WHEN severity='critical' THEN 0 ELSE 1 END,active_since,target_id
             """,("$allowed",allowed));
+        // Individual current checks consume only MySQL replication rules. Keep
+        // all unresolved matches; general summaries above cover every rule.
+        var activeChecks=Read(db,null,"""
+            SELECT id,target_id,title,rule_id,severity,first_seen,triggered_at,last_seen
+            FROM incidents
+            WHERE resolved_at IS NULL
+                AND rule_id IN ('mysql_replication','mysql_replication_lag')
+                AND ($allowed IS NULL OR target_id IN(SELECT value FROM json_each($allowed)))
+            ORDER BY CASE WHEN severity='critical' THEN 0 ELSE 1 END,first_seen,id
+            """,("$allowed",allowed));
         return new { retentionDays=RetentionDays,coverageStart=Meta("coverage_start"),engineTick=Meta("engine_tick"),engineError=Meta("engine_error"),smsAdapter="https-gateway",
             configuredTargets=portalSettings.ActiveTargets.Where(t=>allowedTargets is null||allowedTargets.Contains(t.Id)),
             counts=Read(db,null,"SELECT COUNT(*) total,SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END) active,SUM(CASE WHEN resolved_at IS NULL AND severity='critical' THEN 1 ELSE 0 END) critical FROM incidents"+scope,("$allowed",allowed)).Single(),
-            targets=Read(db,null,"SELECT DISTINCT target_id,target_name FROM incidents"+scope+" ORDER BY target_name",("$allowed",allowed)),attention,
-            activeChecks=Read(db,null,"SELECT id,target_id,title,rule_id,severity,first_seen,triggered_at,last_seen FROM incidents WHERE resolved_at IS NULL AND ($allowed IS NULL OR target_id IN(SELECT value FROM json_each($allowed))) ORDER BY CASE WHEN severity='critical' THEN 0 ELSE 1 END,first_seen,id",("$allowed",allowed)) };
+            targets=Read(db,null,"SELECT DISTINCT target_id,target_name FROM incidents"+scope+" ORDER BY target_name",("$allowed",allowed)),attention,activeChecks };
     }
     public object Search(DateTimeOffset from, DateTimeOffset to, string? status, string? severity, string? target, string? rule, string? search, int page,string[]? allowedTargets=null)
     {

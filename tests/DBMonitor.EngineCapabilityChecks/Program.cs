@@ -36,19 +36,26 @@ Check("inactive bootstrap target is never assigned", store.Assignment("modern", 
 var revision = Revision();
 var legacy = store.RecordEngineCapabilities("legacy", null);
 Check("missing engine header records legacy SQL Server support", legacy.Engines.SequenceEqual(["sqlserver"]));
-Check("capability telemetry does not increment configuration revision", Revision() == revision);
+Check("first registered capability report invalidates unknown legacy caches", Revision() == revision + 1);
+revision = Revision();
+store.RecordEngineCapabilities("legacy", "SQLSERVER,sqlserver");
+Check("equivalent legacy capability report does not increment revision", Revision() == revision);
 Reject("legacy Agent cannot activate MySQL", () => store.SaveTarget(mysql with { Collectors = ["legacy"], PreferredCollector = "legacy" }, Revision(), "test"));
 Check("rejected binding does not activate target or change revision", Revision() == revision && !store.Read().Targets.Single(t => t.Id == "mysql").Enabled);
 var modern = store.RecordEngineCapabilities("modern", " MYSQL, sqlserver,mysql,oracle ");
 Check("known engine names are normalized and deduplicated", modern.Engines.SequenceEqual(["sqlserver", "mysql"]));
 store.SaveTarget(mysql, Revision(), "test");
 Check("capable Agent can activate MySQL", store.Assignment("modern", modern.Engines).Targets.Single().Id == "mysql");
+var beforeEquivalent = Revision();
+store.RecordEngineCapabilities("modern", "mysql,SQLSERVER, mysql,unknown");
+Check("set order casing and duplicate names do not increment revision", Revision() == beforeEquivalent);
 Check("capabilities survive process/store reopen", new ControlStore(path).EngineCapabilities().Single(c => c.CollectorId == "modern").Engines.Contains("mysql"));
 Reject("every backup collector must support MySQL", () => store.SaveTarget(mysql with { Collectors = ["modern", "legacy"] }, Revision(), "test"));
 Reject("unknown backup collector cannot bypass preferred collector validation", () => store.SaveTarget(mysql with { Collectors = ["modern", "unknown"] }, Revision(), "test"));
+var beforeDowngrade = Revision();
 store.RecordEngineCapabilities("modern", "sqlserver");
 Check("latest downgrade replaces previous MySQL capability", !store.EngineCapabilities().Single(c => c.CollectorId == "modern").Engines.Contains("mysql"));
-Check("downgraded assignment filters MySQL without revision change", store.Assignment("modern", ["sqlserver"]).Targets.Count == 0);
+Check("downgraded assignment filters MySQL and advances revision once", store.Assignment("modern", ["sqlserver"]).Targets.Count == 0 && Revision() == beforeDowngrade + 1);
 Reject("downgraded Agent blocks MySQL configuration edits", () => store.SaveTarget(mysql with { Name = "Edited" }, Revision(), "test"));
 store.SaveTarget(mysql with { Enabled = false }, Revision(), "test");
 Check("unsupported existing MySQL target can still be disabled", !store.Read().Targets.Single(t => t.Id == "mysql").Enabled);
@@ -65,7 +72,9 @@ Reject("unregistered collector cannot create capability record", () => store.Rec
 var code = JsonSerializer.SerializeToElement(store.CreateEnrollmentCode("Synthetic", 24, 2, "test"));
 var join = "Bearer " + code.GetProperty("code").GetString();
 store.RegisterEnrollment(join, new("pending-old", "OLD", "1.1.0", new string('a', 64)), "127.0.0.1");
+var beforePending = Revision();
 store.RecordEngineCapabilities("pending-old", null);
+Check("pending registration capability does not invalidate fleet assignments", Revision() == beforePending);
 var beforeApproval = Revision();
 Reject("approval cannot bind legacy Agent to MySQL", () => store.ApproveEnrollment("pending-old", new("Old", "Synthetic", 60, ["mysql"], Revision()), "test"));
 Check("failed approval preserves registration and revision", Revision() == beforeApproval && store.Authenticate("Bearer " + new string('a', 64)) is null);
@@ -73,6 +82,24 @@ store.ApproveEnrollment("pending-old", new("Old", "Synthetic", 60, ["sql"], Revi
 Check("legacy approval can still bind SQL Server", store.Assignment("pending-old", false).Targets.Single().Id == "sql");
 store.RegisterEnrollment(join, new("pending-new", "NEW", "test", new string('b', 64)), "127.0.0.1");
 store.RecordEngineCapabilities("pending-new", "sqlserver,mysql");
+store.RecordEngineCapabilities("modern", "sqlserver");
+var beforeInvalidApproval = JsonSerializer.Serialize(store.Read(), Wire.Json);
+Reject("approval validates existing downgraded MySQL collectors as well as new Agent", () =>
+    store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["sql", "mysql"], Revision()), "test"));
+Check("invalid final binding rolls back all targets collector registration and revision",
+    JsonSerializer.Serialize(store.Read(), Wire.Json) == beforeInvalidApproval);
+Check("rejected final binding leaves new Agent pending and unauthenticated",
+    store.GetEnrollmentStatus("pending-new", "Bearer " + new string('b', 64))?.Status == "pending"
+    && store.Authenticate("Bearer " + new string('b', 64)) is null);
+using (var db = store.Open())
+{
+    Check("invalid final binding does not write approval audit",
+        ControlStore.Rows(db, null, "SELECT id FROM control_audit WHERE action='enrollment_approved' AND subject='pending-new'").Count == 0);
+    ControlStore.Run(db, null, "DELETE FROM collector_engines WHERE collector_id='modern'");
+}
+Reject("approval also rejects unconfirmed existing MySQL collector", () =>
+    store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["mysql"], Revision()), "test"));
+store.RecordEngineCapabilities("modern", "sqlserver,mysql");
 store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["mysql"], Revision()), "test");
 Check("capable pending Agent can be approved with MySQL", store.Assignment("pending-new", true).Targets.Single().Id == "mysql");
 store.RecordEngineCapabilities("unknown", "sqlserver,mysql");
