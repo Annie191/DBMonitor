@@ -3,10 +3,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using DBMonitor.Contracts;
 using DBMonitor.Infrastructure;
 using DBMonitor.Licensing;
+using DBMonitor.Agent;
+using Microsoft.Extensions.Logging.Abstractions;
 
 var count = 0;
 void Check(string name, bool valid)
@@ -15,7 +19,7 @@ void Check(string name, bool valid)
     Console.WriteLine("PASS " + name);
     count++;
 }
-var repo = new DirectoryInfo(AppContext.BaseDirectory);
+DirectoryInfo? repo = new DirectoryInfo(AppContext.BaseDirectory);
 while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "AGENTS.md"))) repo = repo.Parent;
 if (repo is null) throw new Exception("Repository not found.");
 var root = Path.Combine(repo.FullName, ".local", "receiver-checks", Guid.NewGuid().ToString("N"));
@@ -56,11 +60,26 @@ var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
 using var reservation = new TcpListener(IPAddress.Loopback, 0);
 reservation.Start();
 var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+using var tlsReservation = new TcpListener(IPAddress.Loopback, 0);
+tlsReservation.Start();
+var tlsPort = ((IPEndPoint)tlsReservation.LocalEndpoint).Port;
 reservation.Stop();
+tlsReservation.Stop();
 var url = "http://127.0.0.1:" + port;
+var tlsUrl = "https://127.0.0.1:" + tlsPort;
+using var certificateKey = RSA.Create(2048);
+var certificateRequest = new CertificateRequest("CN=127.0.0.1", certificateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+var san = new SubjectAlternativeNameBuilder(); san.AddIpAddress(IPAddress.Loopback);
+certificateRequest.CertificateExtensions.Add(san.Build());
+using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+var pfxPassword = Guid.NewGuid().ToString("N");
+var certificatePath = Path.Combine(root, "receiver.pfx");
+await File.WriteAllBytesAsync(certificatePath, certificate.Export(X509ContentType.Pfx, pfxPassword));
 var start = new ProcessStartInfo(dotnet) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-foreach (var argument in new[] { receiver, "--urls", url }) start.ArgumentList.Add(argument);
+foreach (var argument in new[] { receiver, "--urls", url + ";" + tlsUrl }) start.ArgumentList.Add(argument);
 start.Environment["DBMONITOR_RECEIVER_CONFIG"] = Path.Combine(root, "receiver.json");
+start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Path"] = certificatePath;
+start.Environment["ASPNETCORE_Kestrel__Certificates__Default__Password"] = pfxPassword;
 using var process = Process.Start(start)!;
 var stdout = process.StandardOutput.ReadToEndAsync();
 var stderr = process.StandardError.ReadToEndAsync();
@@ -136,8 +155,14 @@ try
     await Accept(unsupported);
     Check("unsupported-only batch has a durable empty receipt", Stored(unsupported.BatchId).Targets.Count == 0);
     Check("unsupported-only receipt preserves the previous selected SQL sample", Rows("selected_sources", "sql") == 1);
-    using (var db = control.Open()) Check("filtered targets produce explicit diagnostic records", ControlStore.Rows(db, null,
-        "SELECT id FROM diagnostics WHERE code='target_engine_filtered' AND target_id='mysql'").Count > 0);
+    using (var db = control.Open())
+    {
+        var diagnostics = ControlStore.Rows(db, null, "SELECT payload FROM diagnostics WHERE code='target_engine_filtered' AND target_id='mysql'")
+            .Select(row => JsonSerializer.Deserialize<DiagnosticEvent>((string)row["payload"]!, Wire.Json)!).ToList();
+        Check("filtered targets produce explicit diagnostic records", diagnostics.Count > 0);
+        Check("persisted filter diagnostics retain engine and authenticated collector", diagnostics.All(e =>
+            e.Fields.GetValueOrDefault("databaseType") == "mysql" && e.Fields.GetValueOrDefault("sourceCollector") == "rollback"));
+    }
     var mislabeled = Batch(Snapshot(sql), Snapshot(mysql) with { DatabaseType = "sqlserver" });
     await Accept(mislabeled);
     Check("old SQL-only collector cannot poison mixed SQL delivery", Stored(mislabeled.BatchId).Targets.Select(t => t.Id).SequenceEqual(["sql"]));
@@ -167,6 +192,96 @@ try
     Check("actual old Runner collects and uploads only SQL Server", Ids("collected").SequenceEqual(["sql"]) && Ids("uploaded").SequenceEqual(["sql"]));
     Check("actual old Runner receives successful persistent SQL ACK", result.GetProperty("delivered").GetBoolean() && !result.GetProperty("engineHeaderSeen").GetBoolean());
 
+    bool HasReceipt(Guid id)
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + databasePath); db.Open();
+        return ControlStore.Rows(db, null, "SELECT batch_id FROM batches WHERE batch_id=$id", ("$id", id.ToString())).Count != 0;
+    }
+    async Task<(string Directory, string File)> Seed(string name, SampleBatch pending)
+    {
+        var directory = Path.Combine(root, name); Directory.CreateDirectory(Path.Combine(directory, "spool"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "assignment.json"), JsonSerializer.Serialize(mixedAssignment, Wire.Json));
+        var file = Path.Combine(directory, "spool", "000-history.json");
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(pending, Wire.Json));
+        return (directory, file);
+    }
+    async Task<JsonElement> LegacyCycle(string directory, string name)
+    {
+        var resultFile = Path.Combine(root, name + ".json");
+        var launch = new ProcessStartInfo(dotnet) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { harness, directory, responsePath, resultFile, "receiver", url, Path.Combine(root, "agent.token") }) launch.ArgumentList.Add(arg);
+        using var child = Process.Start(launch)!;
+        var output = child.StandardOutput.ReadToEndAsync(); var error = child.StandardError.ReadToEndAsync();
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try { await child.WaitForExitAsync(budget.Token); }
+        finally { if (!child.HasExited) child.Kill(entireProcessTree: true); }
+        await output; await error;
+        if (child.ExitCode != 0) throw new Exception("Legacy HTTP cycle failed");
+        return JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(resultFile));
+    }
+    async Task<(bool Delivered, int Collected)> ModernCycle(string directory, bool replayOnly = false)
+    {
+        var options = new AgentOptions { CollectorId = "rollback", ReceiverUrl = url, DataDirectory = directory, ManagedConfiguration = true };
+        var collector = new FixtureCollector();
+        var log = new DiagnosticLog(Path.Combine(directory, "logs"), "agent", "rollback", true);
+        var runner = new AgentRunner(options, http, collector, NullLogger<AgentRunner>.Instance, log, new EnrollmentClient(options, http, log));
+        return (await runner.RunOnce(false, CancellationToken.None, replayOnly), collector.Count);
+    }
+    var oldPending = Batch(Snapshot(sql), Snapshot(mysql));
+    var oldSpool = await Seed("old-raw-mixed-spool", oldPending);
+    await LegacyCycle(oldSpool.Directory, "old-raw-result");
+    Check("frozen old Runner reproduces whole mixed-Spool deletion before HTTP", !File.Exists(oldSpool.File) && !HasReceipt(oldPending.BatchId));
+    var currentPending = Batch(Snapshot(sql), Snapshot(mysql));
+    var currentSpool = await Seed("current-mixed-spool", currentPending);
+    Check("current Agent replays preexisting mixed Spool after capability downgrade", (await ModernCycle(currentSpool.Directory)).Delivered);
+    Check("Receiver stores original history BatchId with SQL Server only", HasReceipt(currentPending.BatchId) && Stored(currentPending.BatchId).Targets.Select(t => t.Id).SequenceEqual(["sql"]));
+    Check("mixed history removed locally only after matching durable ACK", !File.Exists(currentSpool.File));
+
+    var preparedPending = Batch(Snapshot(sql), Snapshot(mysql));
+    var prepared = await Seed("prepared-old-rollback", preparedPending);
+    var cliConfig = Path.Combine(root, "prepare-agent.json");
+    await File.WriteAllTextAsync(cliConfig, JsonSerializer.Serialize(new AgentOptions
+    {
+        CollectorId = "rollback", ReceiverUrl = tlsUrl, DataDirectory = prepared.Directory,
+        TokenFile = Path.Combine(root, "agent.token"), ManagedConfiguration = true,
+        ReceiverCertificateSha256 = certificate.GetCertHashString(HashAlgorithmName.SHA256)
+    }, Wire.Json));
+    var prepareStart = new ProcessStartInfo(dotnet) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var arg in new[] { Binary("DBMonitor.Agent", "src"), "--config", cliConfig, "--prepare-sqlserver-rollback" }) prepareStart.ArgumentList.Add(arg);
+    using (var prepare = Process.Start(prepareStart)!)
+    {
+        var output = prepare.StandardOutput.ReadToEndAsync(); var error = prepare.StandardError.ReadToEndAsync();
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try { await prepare.WaitForExitAsync(budget.Token); }
+        finally { if (!prepare.HasExited) prepare.Kill(entireProcessTree: true); }
+        await File.WriteAllTextAsync(Path.Combine(root, "prepare-stdout.log"), await output);
+        await File.WriteAllTextAsync(Path.Combine(root, "prepare-stderr.log"), await error);
+        Check("real Agent CLI drains original mixed history over pinned HTTPS", prepare.ExitCode == 0);
+    }
+    using (var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + databasePath))
+    {
+        db.Open();
+        Check("rollback CLI never queries databases or creates a fresh batch", ControlStore.Rows(db, null,
+            "SELECT batch_id FROM batches WHERE received_at >= (SELECT received_at FROM batches WHERE batch_id=$id)", ("$id", preparedPending.BatchId.ToString())).Count == 1);
+    }
+    Check("rollback preparation preserves SQL history under original BatchId", Stored(preparedPending.BatchId).Targets.Select(t => t.Id).SequenceEqual(["sql"]) && !File.Exists(prepared.File));
+    var preparedOld = await LegacyCycle(prepared.Directory, "prepared-old-result");
+    Check("actual old Runner starts successfully after prepared queue drain", preparedOld.GetProperty("delivered").GetBoolean() && HasReceipt(preparedPending.BatchId));
+
+    control.SaveTarget(sql with { Enabled = false }, Revision(), "test");
+    var onlyMySql = Batch(Snapshot(mysql));
+    var onlyOld = await Seed("old-zero-targets", onlyMySql);
+    await LegacyCycle(onlyOld.Directory, "old-zero-result");
+    Check("frozen old Runner reproduces zero-target queue starvation", File.Exists(onlyOld.File) && !HasReceipt(onlyMySql.BatchId));
+    var emptyDrain = await ModernCycle(onlyOld.Directory);
+    Check("zero-target current Agent replays history without collecting or creating empty live batches", emptyDrain.Delivered && emptyDrain.Collected == 0 && Stored(onlyMySql.BatchId).Targets.Count == 0 && !File.Exists(onlyOld.File));
+    control.SaveTarget(sql, Revision(), "test");
+    var rejected = Batch(Snapshot(sql) with { Endpoint = "rebound.invalid:1433" });
+    var rejectedSpool = await Seed("rejected-drain", rejected);
+    var originalBytes = await File.ReadAllBytesAsync(rejectedSpool.File);
+    Check("rejected rollback drain reports incomplete and retains original bytes", !(await ModernCycle(rejectedSpool.Directory, true)).Delivered
+        && File.ReadAllBytes(rejectedSpool.File).SequenceEqual(originalBytes) && !HasReceipt(rejected.BatchId));
+
     await Fetch("sqlserver,mysql");
     Check("capability expansion cannot resurrect a previously acknowledged target", (await Accept(unsupported)).Duplicate && Stored(unsupported.BatchId).Targets.Count == 0);
     var modern = Batch(Snapshot(sql), Snapshot(mysql)); await Accept(modern);
@@ -195,10 +310,23 @@ try
     using (var denied = await Events(sql with { Id = "listener", Kind = "listener" })) Check("Listener cannot submit database events", denied.StatusCode == HttpStatusCode.Forbidden);
     Console.WriteLine($"{count} Receiver checks passed; real loopback HTTP, synthetic databases, no real database connections.");
 }
+
 finally
 {
     if (!process.HasExited) process.Kill(entireProcessTree: true);
     await process.WaitForExitAsync();
     await File.WriteAllTextAsync(Path.Combine(root, "receiver-stdout.log"), await stdout);
     await File.WriteAllTextAsync(Path.Combine(root, "receiver-stderr.log"), await stderr);
+}
+
+sealed class FixtureCollector : IDatabaseCollector
+{
+    public string DatabaseType => "sqlserver";
+    public int Count { get; private set; }
+    public void RetainTargets(IEnumerable<SqlTarget> targets) { }
+    public Task<TargetSnapshot> Collect(SqlTarget target, CancellationToken cancellation, SamplingIntervals? sampling = null, bool layered = true)
+    {
+        Count++;
+        return Task.FromResult(new TargetSnapshot(target.Id, $"{target.Host}:{target.Port}", target.Kind, true, DateTimeOffset.UtcNow, 1, null, [], DatabaseType: target.DatabaseType));
+    }
 }

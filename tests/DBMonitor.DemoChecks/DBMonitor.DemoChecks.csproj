@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../tools/DBMonitor.MySqlDemo/DBMonitor.MySqlDemo.csproj" /></ItemGroup>
+</Project>

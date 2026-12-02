@@ -2,7 +2,6 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <Compile Include="../../src/DBMonitor.Contracts/Diagnostics.cs" Link="Legacy/Diagnostics.cs" />
     <Compile Include="../../src/DBMonitor.Contracts/SamplingIntervals.cs" Link="Legacy/SamplingIntervals.cs" />
     <Compile Include="../../src/DBMonitor.Contracts/ProductVersion.cs" Link="Legacy/ProductVersion.cs" />
     <Compile Include="../../src/DBMonitor.Agent/AgentVersion.cs" Link="Legacy/AgentVersion.cs" />

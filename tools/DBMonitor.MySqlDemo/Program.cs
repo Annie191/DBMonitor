@@ -9,6 +9,7 @@ using DBMonitor.Infrastructure;
 using DBMonitor.Portal;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
+using DBMonitor.MySqlDemo;
 
 if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("This local demo uses Windows DPAPI.");
 var root=Path.GetFullPath(Path.Combine(".local","mysql-demo"));
@@ -120,7 +121,8 @@ if(command=="shutdown-mysql"){
 if(command=="check-live"){
  // The service may be sampling concurrently. Give the one-shot probe its own
  // cache/spool lock while retaining the real authenticated device and TLS setup.
- var options=JsonSerializer.Deserialize<AgentOptions>(File.ReadAllText(FileAt("agent.json")),Wire.Json)! with{DataDirectory=FileAt("live-probes/"+Guid.NewGuid().ToString("N"))};
+ using var probe=new LiveProbeWorkspace(FileAt("live-probes"));
+ var options=JsonSerializer.Deserialize<AgentOptions>(File.ReadAllText(FileAt("agent.json")),Wire.Json)! with{DataDirectory=probe.DirectoryPath};
  var collector=new MySqlCollector(new MySqlQuerySessionFactory(new DpapiMySqlCredentialStore(FileAt("agent-data/credentials"))));
  foreach(var port in new[]{23306,23307}){
   var sample=await collector.Collect(new(){Id="probe",Host="localhost",Port=port,Database="information_schema",DatabaseType="mysql",CredentialRef="mysql-demo"},CancellationToken.None);
@@ -165,7 +167,7 @@ if(command=="check-live"){
  using var unrelated=unrelatedRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));File.WriteAllText(FileAt("untrusted-ca.pem"),unrelated.ExportCertificatePem());
  credentials.Save("wrong-ca",new("dbmonitor",secrets.MonitorPassword,FileAt("untrusted-ca.pem")),null);
  var untrusted=await collector.Collect(target with{CredentialRef="wrong-ca"},CancellationToken.None);if(untrusted.Connected)throw new Exception("Untrusted TLS certificate accepted.");
- Console.WriteLine("PASS actual MySQL untrusted TLS CA rejected");return;
+ Console.WriteLine("PASS actual MySQL untrusted TLS CA rejected");probe.Complete();return;
 }
 if(command=="status"){
  await using var db=await Open(23307);using var sql=db.CreateCommand();sql.CommandText="SHOW REPLICA STATUS";await using var reader=await sql.ExecuteReaderAsync();while(await reader.ReadAsync())Console.WriteLine($"Replica IO={reader["Replica_IO_Running"]}; SQL={reader["Replica_SQL_Running"]}; lag={reader["Seconds_Behind_Source"]}; IO errno={reader["Last_IO_Errno"]}; SQL errno={reader["Last_SQL_Errno"]}");return;

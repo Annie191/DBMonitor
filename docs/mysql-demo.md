@@ -47,7 +47,18 @@ ACK表示本批已处理：原BatchId不变，只确认持久化后的合格子�
 
 全局Revision方案的成本是：每次真实能力变化，其他Agent在各自下一次拉配置时也看到一次新Revision，可能重写等价缓存；其目标、身份、凭据与采样周期保持不变。当前上限100个Agent，正常配置拉取间隔60秒；不会因每次心跳持续广播。首次升级Server、已注册Agent能力记录为空时，每个Agent首次确认各递增一次，因此管理表单可能需要刷新后重新保存。此处评估为协议行为和回归验证，未声称完成百Agent性能压测。
 
-回退操作须先停Agent再替换二进制，保留原数据目录并确保能成功访问含本次修复的Receiver。离线旧二进制无法获得新Revision，仍可能读取旧缓存；离线回退前应先备份数据目录，仅备份移走DataDirectory下的assignment.json，再启动旧Agent，待Receiver可达并下发SQL Server配置后恢复采集。不要清空身份、凭据、许可或Spool。该离线限制不能只靠服务器修改消除。
+当前Agent不再因过滤后的Assignment缺少某个目标而直接删除整个历史批次；历史原始字节和BatchId交给Receiver裁决，匹配持久化ACK后才删除队列文件。Assignment启用但目标为零时，仍重放既有队列，不采集或制造空live批次。绑定确实删除/端点变更而返回403时保留原文件，便于检查；正常采集的24小时及容量保留策略仍适用。
+
+回退到不含本次修复的旧二进制前，必须先停止Agent并备份完整数据目录。旧Runner确实会删除混合Spool，且零目标时不重放，因此仅更新Revision或移走assignment.json不足以保护历史。应使用含本次修复的新版Agent，在Receiver可达时执行：
+
+```powershell
+# Agent保持停止；使用现有配置和原数据目录，不创建新的设备身份。
+& '当前新版Agent所在目录\DBMonitor.Agent.exe' --config '现有agent.json的绝对路径' --prepare-sqlserver-rollback
+```
+
+此模式声明仅支持SQL Server、确认取得新SQL Server Assignment，只上传既有Spool，不连接数据库或生成新批次，也不按过期/容量清理历史。每次最多10批、5秒上传预算；退出码0表示队列排空且已取得匹配ACK，之后保持Agent停止再替换为旧二进制。退出码2表示仍有队列、Receiver不可达/拒绝、配置不满足或许可暂停，应保留现场解决后重试；退出码1为启动/配置错误。未取得新配置时即使队列为空也不会报告准备成功。
+
+离线时不要将未处理的混合队列交给旧Runner；保留原目录等待Receiver恢复。不要清空身份、凭据、许可或Spool，也不要仅删除Assignment就认为可安全回退。真正旧Runner的原始限制不能靠服务端修改消除。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 
@@ -178,6 +189,8 @@ python tests/check_mysql_demo.py
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
 
 `python tests/check_target_engine_form.py`验证已有SQL Server/MySQL实例的类型锁定、禁用控件的提交载荷、编辑草稿返回、新增类型切换及版本提示。该脚本加载工作区JavaScript并拦截目标保存请求，提交只返回浏览器合成配置，不改写运行环境中的实例或凭据；依赖同一套本地Demo、Playwright和Edge。
+
+check-live的独立探针成功后会删除自身缓存、Spool与日志；失败现场通过标记保留7天，下次启动探针时清理到期且没有活动租约的目录。活动探针、无标记的旧版本现场、不相关目录及含链接/损坏标记的目录不会自动删除。`DBMonitor.DemoChecks`使用隔离文件验证这些保留与清理行为。
 
 `python tests/check_portal_modules_live.py`直接访问已部署Portal的真实读取API和全部主要页面，包括备份、告警/通知、接入/诊断、权限、账号/许可及登录退出；不注入静态文件或接口响应，不保存配置或发送通知。2026-12-03整体部署后的906项检查及真实复制故障重测见[全模块验证报告](full-validation-2026-12-03.md)，其中24项Linux专用检查因环境不足单独标记跳过。
 
