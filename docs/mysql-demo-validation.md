@@ -232,3 +232,13 @@ Overview补充按alerts.read范围过滤的activeChecks，返回全部未恢复�
 实际验证结果：LegacyRollbackChecks 28项（包含冻结源码/依赖完整性及原始旧Runner流程）、EngineCapabilityChecks 35项、AgentChecks 32项、MySqlChecks 69项、EnrollmentChecks 40项、FleetChecks 22项、CollectorDeletionChecks 29项、LicenseChecks 39项、AccessChecks 25项、DiagnosisChecks 30项，共349项通过，退出码均为0。Receiver和Portal隔离Release构建零警告、零错误；Agent及两个回归程序随测试编译通过。输出与汇总分别为.local/legacy-rollback-artifacts和.local/legacy-rollback-results.json，修复前失败日志.local/legacy-rollback-before.log。
 
 边界：此修复要求旧Runner首次成功获取更新后的Receiver配置。独立离线负例确认旧二进制在Receiver不可达时仍会沿用旧混合缓存；服务器无法改变其本地离线行为。离线回退前必须先停Agent、备份数据目录，仅备份移走DataDirectory/assignment.json；不要清空身份、凭据、许可或Spool。未验证历史发行安装介质、真正SQL连接、Windows服务回退或客户现场环境。本次没有重启/部署运行中的本机Demo、执行复制故障注入或重新导出上一轮审查包；原审查包仍对应其清单中的d21462b。无协议字段、存储结构或正式版本变化，代码同步用户Fork的demo/mysql-adapter开发分支。
+
+## 16. 2026-12-03：审批校验最终全部MySQL绑定来源
+
+先在EngineCapabilityChecks增加回归，修复前实际失败于“approval validates existing downgraded MySQL collectors as well as new Agent”：已有modern来源回退为仅SQL Server，新pending-new来源明确支持MySQL，同时选择SQL和MySQL两个目标，旧审批路径仍可接受不合法的最终MySQL绑定。
+
+修复ApproveEnrollment，先构造包含全部原有来源与新来源的updatedTargets，对所选目标的完整Collectors校验后，将同一目标列表交给配置保存。保留既有启停状态、首选来源及原事务边界；能力检查仍覆盖被选择的停用目标，审批不会自动启用它。新增5项检查，覆盖已有来源不支持/缺失能力记录的拒绝、多目标配置及Revision不变、新设备保持pending且不能通过采集认证、无成功审批审计。已有来源恢复MySQL能力后，审批能够正常成功。
+
+本次实际运行EngineCapabilityChecks 40项、EnrollmentChecks 40项、FleetChecks 22项、LicenseChecks 39项、LegacyRollbackChecks 28项，共169项通过，退出码均为0；Portal隔离Release构建零警告、零错误。输出.local/approval-bindings-artifacts，结果汇总.local/approval-bindings-results.json，修复前失败日志.local/approval-bindings-before.log。测试使用合成控制库及原有旧Runner回归，不访问真实数据库或新增实际运行环境账号。
+
+本次没有部署或重启本机Demo，也没有重新执行浏览器、MySQL故障或正式安装包验收；更新Portal及其Infrastructure程序集后生效。未修改Agent/Receiver协议、数据库结构、权限定义、既有历史或正式版本，代码同步用户Fork的demo/mysql-adapter分支。

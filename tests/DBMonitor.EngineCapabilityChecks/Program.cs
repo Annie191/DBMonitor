@@ -82,6 +82,24 @@ store.ApproveEnrollment("pending-old", new("Old", "Synthetic", 60, ["sql"], Revi
 Check("legacy approval can still bind SQL Server", store.Assignment("pending-old", false).Targets.Single().Id == "sql");
 store.RegisterEnrollment(join, new("pending-new", "NEW", "test", new string('b', 64)), "127.0.0.1");
 store.RecordEngineCapabilities("pending-new", "sqlserver,mysql");
+store.RecordEngineCapabilities("modern", "sqlserver");
+var beforeInvalidApproval = JsonSerializer.Serialize(store.Read(), Wire.Json);
+Reject("approval validates existing downgraded MySQL collectors as well as new Agent", () =>
+    store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["sql", "mysql"], Revision()), "test"));
+Check("invalid final binding rolls back all targets collector registration and revision",
+    JsonSerializer.Serialize(store.Read(), Wire.Json) == beforeInvalidApproval);
+Check("rejected final binding leaves new Agent pending and unauthenticated",
+    store.GetEnrollmentStatus("pending-new", "Bearer " + new string('b', 64))?.Status == "pending"
+    && store.Authenticate("Bearer " + new string('b', 64)) is null);
+using (var db = store.Open())
+{
+    Check("invalid final binding does not write approval audit",
+        ControlStore.Rows(db, null, "SELECT id FROM control_audit WHERE action='enrollment_approved' AND subject='pending-new'").Count == 0);
+    ControlStore.Run(db, null, "DELETE FROM collector_engines WHERE collector_id='modern'");
+}
+Reject("approval also rejects unconfirmed existing MySQL collector", () =>
+    store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["mysql"], Revision()), "test"));
+store.RecordEngineCapabilities("modern", "sqlserver,mysql");
 store.ApproveEnrollment("pending-new", new("New", "Synthetic", 60, ["mysql"], Revision()), "test");
 Check("capable pending Agent can be approved with MySQL", store.Assignment("pending-new", true).Targets.Single().Id == "mysql");
 store.RecordEngineCapabilities("unknown", "sqlserver,mysql");

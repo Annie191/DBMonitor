@@ -96,9 +96,12 @@ public sealed partial class ControlStore
         var entry=Rows(db,tx,"SELECT device_hash FROM enrollments WHERE collector_id=$id AND status='pending'",("$id",id)).FirstOrDefault();
         if(entry is null||old.Collectors.Any(c=>c.Id==id))throw new ArgumentException("此登记已被处理或已过期，请刷新列表。");
         if(approval.TargetIds.Any(t=>!old.Targets.Any(x=>x.Id==t)))throw new ArgumentException("监控实例不存在。");
-        foreach(var target in old.Targets.Where(t=>approval.TargetIds.Contains(t.Id)))
-            ValidateMySqlCollectors(db,tx,target with{Enabled=true,Collectors=[id]});
-        var doc=old with{Revision=old.Revision+1,Collectors=[..old.Collectors,new(id,approval.Name,true,approval.IntervalSeconds,approval.Environment)],Targets=old.Targets.Select(t=>approval.TargetIds.Contains(t.Id)?t with{Collectors=[..t.Collectors,id]}:t).ToList()};
+        var updatedTargets=old.Targets.Select(t=>approval.TargetIds.Contains(t.Id)?t with{Collectors=[..t.Collectors,id]}:t).ToList();
+        // Validate the final bindings, including existing Agents whose capability
+        // may have changed. Approval preserves each target's enablement flag.
+        foreach(var target in updatedTargets.Where(t=>approval.TargetIds.Contains(t.Id)))
+            ValidateMySqlCollectors(db,tx,target with{Enabled=true});
+        var doc=old with{Revision=old.Revision+1,Collectors=[..old.Collectors,new(id,approval.Name,true,approval.IntervalSeconds,approval.Environment)],Targets=updatedTargets};
         Save(db,tx,doc,actor,"enrollment_approved",id);
         Run(db,tx,"INSERT INTO collector_tokens VALUES($id,$hash)",("$id",id),("$hash",entry["device_hash"]));
         Run(db,tx,"UPDATE enrollments SET status='approved',reviewed_at=$now,reviewed_by=$actor,environment=$env WHERE collector_id=$id",("$id",id),("$now",Time(DateTimeOffset.UtcNow)),("$actor",actor),("$env",approval.Environment));
