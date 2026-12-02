@@ -29,6 +29,12 @@ flowchart LR
 
 Receiver在已认证的配置请求、心跳及登记/审批状态请求中保存最近一次引擎声明和接收时间。缺少声明按旧版SQL Server能力处理；明确声明仅采用识别的引擎名，不根据版本号猜测MySQL能力。尚未请求过Receiver的Agent显示“尚未确认”，仍可按原流程配置SQL Server；启用MySQL必须先收到明确的mysql声明。能力写入collector_engines表；已注册Agent首次确认能力或已知引擎集合变化时，在同一事务中递增一次全局Revision，并写入collector_engines_changed审计，不修改设备令牌或目标配置。
 
+托管Receiver接收采样批次时，从同一控制库快照读取绑定配置与最近能力声明；没有能力记录时仅按SQL Server处理，批次自带Header不能提升能力。所有目标仍须匹配启用绑定、ID、Kind及端点；对受支持目标还须匹配数据库类型。不支持的已绑定目标被移除后再校验并保存其他目标，因此旧缓存中的MySQL（包括旧采集器误标为SQL Server的MySQL目标）不会落入原始批次、选源或历史，也不会阻塞同批合法SQL Server数据。未绑定、端点错误或受支持目标伪造类型仍整批403，不作为能力回退过滤。
+
+ACK表示本批已处理：原BatchId不变，只确认持久化后的合格子集；能力过滤会产生target_engine_filtered诊断。全部目标均被过滤时保存不含目标数据的空回执并ACK，让旧Spool可清理；不把该空批当成客户端可提交的合法live空批。重试返回Duplicate ACK，后续能力恢复也不重新导入同一BatchId中已丢弃的数据；新能力下的新批次正常接收。空回执不会清除既有SQL Server选源或历史。数据库事件接收另外要求当前sqlserver能力、SQL Server类型且Kind为instance，MySQL和Listener均不得写入SQL Server事件存储。
+
+接收边界的独立HTTP旧Runner回归及整体部署后的912项复测见[Receiver修复验证报告](receiver-ingestion-validation.md)。运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.ReceiverChecks -c Release`可使用独立控制库/端口复测，不连接真实SQL Server；真实MySQL故障仍使用专用本机脚本。
+
 集合按已知引擎去重并忽略顺序/大小写；等价请求、重复心跳仅更新时间，不递增Revision。未审批登记的能力变动不刷新全局配置，审批本身会递增Revision。首次确认也递增，是为了处理“缓存来自支持MySQL的版本，但Server还没有该Agent能力记录”的迁移情况。能力与Revision同步提交；并发相同声明只使Revision增加一次，许可暂停不阻断这项缓存失效元数据更新，也不会解除许可暂停。
 
 接入管理的Agent列表、实例选择框和审批页展示能力。新选MySQL采集来源时，不支持或未确认的Agent不可选；首选与备用代理都要满足能力要求。切换类型后保留的不兼容勾选会提示并阻止启用保存，服务端在同一配置事务内再次校验；代理审批绑定也不能绕过。能力回退不会自动删除目标、改绑或重写历史，Receiver下次下发会按当前请求声明过滤；已有目标仍可先停用或改用兼容来源。能力与在线状态分别展示，声明支持不代表账户、TLS或连接已经成功。
@@ -41,7 +47,18 @@ Receiver在已认证的配置请求、心跳及登记/审批状态请求中保�
 
 全局Revision方案的成本是：每次真实能力变化，其他Agent在各自下一次拉配置时也看到一次新Revision，可能重写等价缓存；其目标、身份、凭据与采样周期保持不变。当前上限100个Agent，正常配置拉取间隔60秒；不会因每次心跳持续广播。首次升级Server、已注册Agent能力记录为空时，每个Agent首次确认各递增一次，因此管理表单可能需要刷新后重新保存。此处评估为协议行为和回归验证，未声称完成百Agent性能压测。
 
-回退操作须先停Agent再替换二进制，保留原数据目录并确保能成功访问含本次修复的Receiver。离线旧二进制无法获得新Revision，仍可能读取旧缓存；离线回退前应先备份数据目录，仅备份移走DataDirectory下的assignment.json，再启动旧Agent，待Receiver可达并下发SQL Server配置后恢复采集。不要清空身份、凭据、许可或Spool。该离线限制不能只靠服务器修改消除。
+当前Agent不再因过滤后的Assignment缺少某个目标而直接删除整个历史批次；历史原始字节和BatchId交给Receiver裁决，匹配持久化ACK后才删除队列文件。Assignment启用但目标为零时，仍重放既有队列，不采集或制造空live批次。绑定确实删除/端点变更而返回403时保留原文件，便于检查；正常采集的24小时及容量保留策略仍适用。
+
+回退到不含本次修复的旧二进制前，必须先停止Agent并备份完整数据目录。旧Runner确实会删除混合Spool，且零目标时不重放，因此仅更新Revision或移走assignment.json不足以保护历史。应使用含本次修复的新版Agent，在Receiver可达时执行：
+
+```powershell
+# Agent保持停止；使用现有配置和原数据目录，不创建新的设备身份。
+& '当前新版Agent所在目录\DBMonitor.Agent.exe' --config '现有agent.json的绝对路径' --prepare-sqlserver-rollback
+```
+
+此模式声明仅支持SQL Server、确认取得新SQL Server Assignment，只上传既有Spool，不连接数据库或生成新批次，也不按过期/容量清理历史。每次最多10批、5秒上传预算；退出码0表示队列排空且已取得匹配ACK，之后保持Agent停止再替换为旧二进制。退出码2表示仍有队列、Receiver不可达/拒绝、配置不满足或许可暂停，应保留现场解决后重试；退出码1为启动/配置错误。未取得新配置时即使队列为空也不会报告准备成功。
+
+离线时不要将未处理的混合队列交给旧Runner；保留原目录等待Receiver恢复。不要清空身份、凭据、许可或Spool，也不要仅删除Assignment就认为可安全回退。真正旧Runner的原始限制不能靠服务端修改消除。原始失败对照、实际Agent HTTPS准备流程及本轮943项复测详见[Spool衔接验证](spool-handoff-validation.md)。
 
 先更新Server再部署新版Agent。旧Server不会提供MySQL托管任务；不能把手工配置的MySQL采集直接发给旧Server并据接收成功判断兼容。
 
@@ -172,6 +189,10 @@ python tests/check_mysql_demo.py
 仅验证Portal表单、采集状态、复制展示及规则控件，可运行 `python tests/check_mysql_portal_polish.py`，依赖同一套本地Demo、Playwright和Edge。该脚本不保存配置或停止复制；线程停止、NULL延迟、数值残留等边界通过浏览器内存中的合成快照验证。
 
 `python tests/check_target_engine_form.py`验证已有SQL Server/MySQL实例的类型锁定、禁用控件的提交载荷、编辑草稿返回、新增类型切换及版本提示。该脚本加载工作区JavaScript并拦截目标保存请求，提交只返回浏览器合成配置，不改写运行环境中的实例或凭据；依赖同一套本地Demo、Playwright和Edge。
+
+check-live的独立探针成功后会删除自身缓存、Spool与日志；失败现场通过标记保留7天，下次启动探针时清理到期且没有活动租约的目录。活动探针、无标记的旧版本现场、不相关目录及含链接/损坏标记的目录不会自动删除。`DBMonitor.DemoChecks`使用隔离文件验证这些保留与清理行为。
+
+`python tests/check_portal_modules_live.py`直接访问已部署Portal的真实读取API和全部主要页面，包括备份、告警/通知、接入/诊断、权限、账号/许可及登录退出；不注入静态文件或接口响应，不保存配置或发送通知。2026-12-03整体部署后的906项检查及真实复制故障重测见[全模块验证报告](full-validation-2026-12-03.md)，其中24项Linux专用检查因环境不足单独标记跳过。
 
 引擎能力回归：运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.EngineCapabilityChecks -c Release`验证合成控制库；本机Demo运行时可执行`python tests/check_agent_engines.py`验证真实Receiver/Portal接口与浏览器。后者只新建一个未绑定的临时Agent并在finally中删除，不保存MySQL目标或改写真实Agent声明；页面上的额外旧版/未上报/新版代理使用内存响应夹具。
 

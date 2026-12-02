@@ -7,6 +7,7 @@ namespace DBMonitor.Agent;
 public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabaseCollector collector, ILogger<AgentRunner> logger, DiagnosticLog log, EnrollmentClient enrollment)
 {
     private volatile AgentAssignment? assignment;
+    bool configurationConfirmed;
     public List<SqlTarget> DatabaseLogTargets(){var current=assignment;return options.ManagedConfiguration&&current is {Enabled:true,DatabaseLogVersion:1}&&current.License?.Allowed!=false&&!(current.License?.ValidUntil is {} until&&DateTimeOffset.UtcNow>=until)?current.Targets.Where(t=>t.Kind=="instance"&&t.DatabaseType=="sqlserver").ToList():[];}
     public SamplingIntervals Sampling => SamplingIntervals.FromLegacyInterval(assignment?.IntervalSeconds??options.IntervalSeconds);
     public bool Layered => !options.ManagedConfiguration||assignment?.SamplingVersion==1;
@@ -22,6 +23,7 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
         var path=Path.Combine(options.DataDirectory,"assignment.json");
         void Validate(AgentAssignment a){if(a is null||a.Revision<0||a.SamplingVersion is <0 or >1||a.DatabaseLogVersion is <0 or >1||a.IntervalSeconds is <15 or >120||a.Targets is null||a.Targets.Count>20||a.Targets.Any(t=>t is null)||a.Targets.Select(t=>t.Id).Distinct().Count()!=a.Targets.Count)throw new ArgumentException("Invalid assignment.");foreach(var t in a.Targets)t.Validate();}
         if(assignment is null&&File.Exists(path))try{var cached=JsonSerializer.Deserialize<AgentAssignment>(await File.ReadAllTextAsync(path,cancellation),Wire.Json)!;Validate(cached);assignment=cached;log.Emit("config_cache_loaded",fields:[("revision",cached.Revision)]);}catch(Exception e) when(e is JsonException or ArgumentException or IOException){log.Emit("config_cache_invalid","error",fields:[("errorType",e.GetType().Name)]);}
+        configurationConfirmed=false;
         try
         {
             using var response=await http.GetAsync(options.ReceiverUrl.TrimEnd('/')+"/api/v1/agent/config",fetchBudget.Token);
@@ -45,6 +47,7 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
                 assignment=next;
                 log.Emit("config_applied",fields:[("revision",next.Revision),("count",next.Targets.Count),("mode",Layered?"layered":"legacy_complete")]);
             }
+            configurationConfirmed=true;
         }
         catch(Exception e) when(!cancellation.IsCancellationRequested){log.Emit("config_fetch_failed","warning",fields:[("errorType",e.GetType().Name)]);}
     }
@@ -66,20 +69,26 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
         catch(Exception e) when(!cancellation.IsCancellationRequested){log.Emit("health_upload_failed","warning",fields:[("errorType",e.GetType().Name)]);}
     }
     private string Spool => Path.Combine(options.DataDirectory, "spool");
-    public async Task<bool> RunOnce(bool selfTest, CancellationToken cancellation)
+    public async Task<bool> RunOnce(bool selfTest, CancellationToken cancellation, bool replayOnly = false)
     {
         Directory.CreateDirectory(Spool);
         // A manual --once invocation must not race the service over the same queue.
         using var spoolLock = new FileStream(Path.Combine(options.DataDirectory, ".cycle.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         if(!await enrollment.Ready(cancellation))return false;
         await SyncConfiguration(cancellation);
-        if(assignment?.License is { } license&&(!license.Allowed||license.ValidUntil is { } until&&DateTimeOffset.UtcNow>=until)){
-            foreach(var file in new DirectoryInfo(Spool).GetFiles("*.json").Where(f=>f.LastWriteTimeUtc<DateTime.UtcNow.AddHours(-24))){file.Delete();log.Emit("spool_expired","warning");}
-            log.Emit("license_paused","warning",fields:[("state",license.State)]);await SendHealth(cancellation);return true;
+        if(replayOnly&&(!options.ManagedConfiguration||!configurationConfirmed||assignment is null||assignment.Targets.Any(t=>t.DatabaseType!="sqlserver")))
+        {
+            log.Emit("rollback_prepare_refused","warning",fields:[("reason","fresh_sqlserver_assignment_required")]);
+            await SendHealth(cancellation);return false;
         }
-        if(options.ManagedConfiguration&&(assignment is null||!assignment.Enabled||assignment.Targets.Count==0)){await SendHealth(cancellation);return true;}
+        if(assignment?.License is { } license&&(!license.Allowed||license.ValidUntil is { } until&&DateTimeOffset.UtcNow>=until)){
+            if(!replayOnly)foreach(var file in new DirectoryInfo(Spool).GetFiles("*.json").Where(f=>f.LastWriteTimeUtc<DateTime.UtcNow.AddHours(-24))){file.Delete();log.Emit("spool_expired","warning");}
+            log.Emit("license_paused","warning",fields:[("state",license.State)]);await SendHealth(cancellation);return !replayOnly;
+        }
+        if(options.ManagedConfiguration&&(assignment is null||!assignment.Enabled)){await SendHealth(cancellation);return !replayOnly;}
+        var createCurrent = !replayOnly && (!options.ManagedConfiguration || assignment!.Targets.Count > 0);
         var snapshots = new List<TargetSnapshot>();
-        if (!selfTest)
+        if (createCurrent && !selfTest)
         {
             var targets=assignment?.Targets??options.Targets;
             collector.RetainTargets(targets);
@@ -91,41 +100,47 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
             }));
             snapshots.AddRange(collected);
         }
-        var batch = new SampleBatch(1, Guid.NewGuid(), options.CollectorId, selfTest ? "self-test" : "live", DateTimeOffset.UtcNow, snapshots);
-        foreach(var t in snapshots){if(!t.Connected)log.Emit("sql_connect_failed","error",t.Id,batch.BatchId.ToString(),("errorNumber",t.ErrorNumber));foreach(var q in t.Queries.Where(q=>q.Status!="ok"))log.Emit("sql_query_failed","error",t.Id,batch.BatchId.ToString(),("query",q.Name),("errorNumber",q.ErrorNumber));}
-        batch=BackupPayload.Fit(batch);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(batch, Wire.Json);
-        if (bytes.Length > Wire.MaxBatchBytes) { log.Emit("batch_too_large","error",batch:batch.BatchId.ToString());await SendHealth(cancellation);logger.LogError("Batch exceeds limit; sampling gap recorded. Reduce target count per agent."); return false; }
-        var files = new DirectoryInfo(Spool).GetFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal).ToList();
-        foreach (var file in files.Where(file => file.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24)).ToArray())
+        SampleBatch? batch = null;
+        string? currentPath = null;
+        if (createCurrent)
         {
-            file.Delete(); files.Remove(file); log.Emit("spool_expired","warning");logger.LogWarning("Expired unsent batch removed; sampling gap.");
+            batch = new SampleBatch(1, Guid.NewGuid(), options.CollectorId, selfTest ? "self-test" : "live", DateTimeOffset.UtcNow, snapshots);
+            foreach(var t in snapshots){if(!t.Connected)log.Emit("sql_connect_failed","error",t.Id,batch.BatchId.ToString(),("errorNumber",t.ErrorNumber));foreach(var q in t.Queries.Where(q=>q.Status!="ok"))log.Emit("sql_query_failed","error",t.Id,batch.BatchId.ToString(),("query",q.Name),("errorNumber",q.ErrorNumber));}
+            batch=BackupPayload.Fit(batch);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(batch, Wire.Json);
+            if (bytes.Length > Wire.MaxBatchBytes) { log.Emit("batch_too_large","error",batch:batch.BatchId.ToString());await SendHealth(cancellation);logger.LogError("Batch exceeds limit; sampling gap recorded. Reduce target count per agent."); return false; }
+            var files = new DirectoryInfo(Spool).GetFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal).ToList();
+            foreach (var file in files.Where(file => file.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24)).ToArray())
+            {
+                file.Delete(); files.Remove(file); log.Emit("spool_expired","warning");logger.LogWarning("Expired unsent batch removed; sampling gap.");
+            }
+            long stored = files.Sum(file => file.Length);
+            while (stored + bytes.Length > options.MaxSpoolMiB * 1024L * 1024L && files.Count > 0)
+            {
+                var oldest = files[0]; stored -= oldest.Length; oldest.Delete(); files.RemoveAt(0);log.Emit("spool_capacity_exceeded","warning"); logger.LogWarning("Spool full; oldest unsent batch removed; sampling gap.");
+            }
+            var path = Path.Combine(Spool, $"{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{batch.BatchId}.json");
+            var temp = path + ".tmp";
+            await File.WriteAllBytesAsync(temp, bytes, cancellation); File.Move(temp, path);
+            currentPath = Path.GetFullPath(path);
         }
-        long stored = files.Sum(file => file.Length);
-        while (stored + bytes.Length > options.MaxSpoolMiB * 1024L * 1024L && files.Count > 0)
-        {
-            var oldest = files[0]; stored -= oldest.Length; oldest.Delete(); files.RemoveAt(0);log.Emit("spool_capacity_exceeded","warning"); logger.LogWarning("Spool full; oldest unsent batch removed; sampling gap.");
-        }
-        var path = Path.Combine(Spool, $"{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{batch.BatchId}.json");
-        var temp = path + ".tmp";
-        await File.WriteAllBytesAsync(temp, bytes, cancellation); File.Move(temp, path);
         var deliveredCurrent = false;
         // Restore live visibility immediately after an outage; use the remaining
         // bounded slots to replay the oldest history with its original batch IDs.
         var pathComparer=OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal;
-        var currentPath=Path.GetFullPath(path);
         using var uploadBudget=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         uploadBudget.CancelAfter(TimeSpan.FromSeconds(5));
         foreach (var file in new DirectoryInfo(Spool).GetFiles("*.json")
-            .OrderByDescending(file=>pathComparer.Equals(file.FullName,currentPath))
+            .OrderByDescending(file=>currentPath is not null&&pathComparer.Equals(file.FullName,currentPath))
             .ThenBy(file => file.Name, StringComparer.Ordinal).Take(10))
         {
             try
             {
                 var pending = await File.ReadAllBytesAsync(file.FullName, cancellation);
                 var expectedBatch = JsonSerializer.Deserialize<SampleBatch>(pending, Wire.Json)!;
-                if(assignment is not null&&expectedBatch.Targets.Any(t=>!assignment.Targets.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))
-                {file.Delete();log.Emit("obsolete_batch_removed","warning",batch:expectedBatch.BatchId.ToString(),fields:[("reason","target_removed_or_endpoint_changed")]);continue;}
+                // A filtered Assignment cannot distinguish capability loss from
+                // removed bindings. Submit the original immutable batch so the
+                // Receiver can retain eligible targets and acknowledge its ID.
                 using var content = new ByteArrayContent(pending);
                 content.Headers.ContentType = new("application/json");
                 using var request = new HttpRequestMessage(HttpMethod.Post, options.ReceiverUrl.TrimEnd('/') + "/api/v1/batches") { Content = content };
@@ -142,14 +157,15 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabase
             { log.Emit("receiver_unavailable","warning",fields:[("errorType",exception.GetType().Name)]);logger.LogWarning("Receiver unavailable; batch retained for retry."); break; }
             catch (JsonException) { logger.LogWarning("Invalid batch or acknowledgment JSON; retained for inspection/retry."); break; }
         }
-        if(!deliveredCurrent||DateTimeOffset.UtcNow-lastSuccessLog>=TimeSpan.FromSeconds(60))
+        var delivered = currentPath is null ? !Directory.EnumerateFiles(Spool,"*.json").Any() : deliveredCurrent;
+        if(!delivered||DateTimeOffset.UtcNow-lastSuccessLog>=TimeSpan.FromSeconds(60))
         {
-            logger.LogInformation("Cycle completed. Mode={Mode}; targets={Count}; batchDelivered={Delivered}; queued={Queued}", batch.Mode, snapshots.Count, deliveredCurrent, Directory.GetFiles(Spool, "*.json").Length);
-            log.Emit(deliveredCurrent?"batch_delivered":"batch_queued",deliveredCurrent?"info":"warning",batch:batch.BatchId.ToString(),fields:[("count",snapshots.Count),("queued",Directory.GetFiles(Spool,"*.json").Length)]);
-            if(deliveredCurrent)lastSuccessLog=DateTimeOffset.UtcNow;
+            logger.LogInformation("Cycle completed. Mode={Mode}; targets={Count}; batchDelivered={Delivered}; queued={Queued}", batch?.Mode??"replay", snapshots.Count, delivered, Directory.GetFiles(Spool, "*.json").Length);
+            log.Emit(delivered?"batch_delivered":"batch_queued",delivered?"info":"warning",batch:batch?.BatchId.ToString()??"",fields:[("count",snapshots.Count),("queued",Directory.GetFiles(Spool,"*.json").Length)]);
+            if(delivered)lastSuccessLog=DateTimeOffset.UtcNow;
         }
         await SendHealth(cancellation);
-        return deliveredCurrent;
+        return delivered;
     }
 }
 public sealed class Worker(AgentRunner runner, DiagnosticLog log, ILogger<Worker> logger) : BackgroundService

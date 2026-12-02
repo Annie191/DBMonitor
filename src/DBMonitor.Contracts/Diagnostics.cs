@@ -5,7 +5,7 @@ namespace DBMonitor.Contracts;
 
 public sealed record DiagnosticEvent(Guid Id,DateTimeOffset Time,string Component,string Level,string Code,string CollectorId,string TargetId,string BatchId,Dictionary<string,string> Fields)
 {
-    public static readonly string[] AllowedFields=["query","errorType","errorNumber","httpStatus","durationMs","count","queued","revision","host","version","sourceCollector","previousCollector","reason","mode"];
+    public static readonly string[] AllowedFields=["query","errorType","errorNumber","httpStatus","durationMs","count","queued","revision","host","version","sourceCollector","previousCollector","reason","mode","databaseType"];
     public bool Valid()=>Id!=Guid.Empty&&Time>=DateTimeOffset.UtcNow.AddDays(-14)&&Time<=DateTimeOffset.UtcNow.AddMinutes(5)&&Component is "agent" or "receiver" or "portal"&&Level is "info" or "warning" or "error"&&Regex.IsMatch(Code??"","^[a-z][a-z0-9_]{0,63}$")&&new[]{CollectorId,TargetId,BatchId}.All(v=>v is not null&&v.Length<=80&&!v.Any(char.IsControl))&&Fields is not null&&Fields.Count<=15&&Fields.All(f=>AllowedFields.Contains(f.Key)&&f.Value is not null&&f.Value.Length<=160&&!f.Value.Any(char.IsControl));
 }
 public sealed class DiagnosticLog

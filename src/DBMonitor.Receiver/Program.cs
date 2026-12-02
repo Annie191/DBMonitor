@@ -76,8 +76,9 @@ if(control is not null)
         try{
             var batch=await ctx.Request.ReadFromJsonAsync<DatabaseEventBatch>(Wire.Json,ctx.RequestAborted);
             if(batch is null||!DatabaseEventPolicy.Valid(batch,DateTimeOffset.UtcNow))return Results.BadRequest(new{error="invalid_database_events"});
-            var assignment=control.Assignment(sender.Id);
-            if(!assignment.Enabled||assignment.License?.Allowed==false||batch.CollectorId!=sender.Id||!assignment.Targets.Any(t=>t.Kind=="instance"&&t.Id==batch.TargetId&&string.Equals($"{t.Host}:{t.Port}",batch.Endpoint,StringComparison.OrdinalIgnoreCase)))return Results.StatusCode(403);
+            var policy=control.IngestionPolicy(sender.Id);
+            var assignment=policy.Assignment;
+            if(!assignment.Enabled||assignment.License?.Allowed==false||!policy.Engines.Contains("sqlserver")||batch.CollectorId!=sender.Id||!assignment.Targets.Any(t=>t.Kind=="instance"&&t.DatabaseType=="sqlserver"&&t.Id==batch.TargetId&&string.Equals($"{t.Host}:{t.Port}",batch.Endpoint,StringComparison.OrdinalIgnoreCase)))return Results.StatusCode(403);
             if(!licensing.Status(control.LicensedInstanceCount()).Allowed)return Results.StatusCode(403);
             var duplicate=databaseEvents.Accept(batch,DateTimeOffset.UtcNow);
             return Results.Json(new BatchAcknowledgment(true,batch.BatchId,duplicate,"database-events"));
@@ -98,7 +99,7 @@ app.MapGet("/healthz", () => Results.Json(new { status = "ok", service = "DBMoni
 app.MapPost("/api/v1/batches", async (HttpRequest request, CancellationToken cancellation) =>
 {
     var managed=control?.Authenticate(request.Headers.Authorization.ToString());
-    var sender = control is null?settings.Collectors.FirstOrDefault(c => Authorized(request, collectorTokens[c.Id])):managed is null?null:new CollectorAccess(managed.Id,"",control!.Assignment(managed.Id).Targets.Select(t=>t.Id).ToList());
+    var sender = control is null?settings.Collectors.FirstOrDefault(c => Authorized(request, collectorTokens[c.Id])):managed is null?null:new CollectorAccess(managed.Id,"",[]);
     if (sender is null){log.Emit("authentication_failed","warning");return Results.Unauthorized();}
     if(managed?.Enabled==false)return Results.StatusCode(403);
     var license=licensing.Status(control?.LicensedInstanceCount()??settings.Collectors.SelectMany(c=>c.TargetIds).Distinct().Count());
@@ -108,12 +109,29 @@ app.MapPost("/api/v1/batches", async (HttpRequest request, CancellationToken can
     catch (JsonException) { return Results.BadRequest(new { error = "invalid_json" }); }
     if (batch is null || batch.SchemaVersion != 1 || batch.CollectorId != sender.Id || batch.BatchId == Guid.Empty || batch.Mode is not ("live" or "self-test")) return Results.BadRequest(new { error = "invalid_batch" });
     if (batch.Targets is null || batch.Targets.Count > 20 || batch.Targets.Any(t => t is null) || batch.Targets.Select(t => t.Id).Distinct().Count() != batch.Targets.Count || (batch.Mode == "self-test" && batch.Targets.Count != 0)) return Results.BadRequest(new { error = "invalid_targets" });
-    if (batch.Mode == "live" && (batch.Targets.Count == 0 || batch.Targets.Any(t => !sender.TargetIds.Contains(t.Id)))) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (batch.Mode == "live" && (batch.Targets.Count == 0 || control is null && batch.Targets.Any(t => !sender.TargetIds.Contains(t.Id)))) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    List<(string Id,string Engine)> filteredTargets=[];
     if(control is not null&&batch.Mode=="live")
     {
-        var allowed=control.Assignment(sender.Id).Targets;
-        if(batch.Targets.Any(t=>!allowed.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&a.DatabaseType==t.DatabaseType&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))return Results.StatusCode(403);
-        batch=batch with{Targets=batch.Targets.Select(t=>t with{SourceCollectorId=sender.Id}).ToList()};
+        var policy=control.IngestionPolicy(sender.Id);
+        if(!policy.Assignment.Enabled||policy.Assignment.License?.Allowed==false)return Results.StatusCode(403);
+        List<TargetSnapshot> accepted=[];
+        foreach(var target in batch.Targets)
+        {
+            var bound=policy.Assignment.Targets.FirstOrDefault(t=>t.Id==target.Id);
+            if(bound is null||bound.Kind!=target.Kind||!string.Equals($"{bound.Host}:{bound.Port}",target.Endpoint,StringComparison.OrdinalIgnoreCase))return Results.StatusCode(403);
+            if(!policy.Engines.Contains(bound.DatabaseType))
+            {
+                // A stale old binary may label its obsolete MySQL target as SQL
+                // Server. Discard only that bound, unsupported target; never use
+                // its reported engine or a batch header to regain eligibility.
+                filteredTargets.Add((target.Id,bound.DatabaseType));
+                continue;
+            }
+            if(bound.DatabaseType!=target.DatabaseType)return Results.StatusCode(403);
+            accepted.Add(target with{SourceCollectorId=sender.Id});
+        }
+        batch=batch with{Targets=accepted};
     }
     var now = DateTimeOffset.UtcNow;
     if (batch.CollectedAt > now.AddMinutes(5) || batch.CollectedAt < now.AddHours(-25)) return Results.BadRequest(new { error = "outside_ingestion_window" });
@@ -145,6 +163,9 @@ app.MapPost("/api/v1/batches", async (HttpRequest request, CancellationToken can
     command.Parameters.AddWithValue("$cutoff", now.AddDays(-7).ToString("O"));
     await command.ExecuteNonQueryAsync(cancellation);
     transaction.Commit();
+    if(inserted>0)
+        foreach(var target in filteredTargets)
+            log.Emit("target_engine_filtered","warning",target:target.Id,batch:batch.BatchId.ToString(),fields:[("sourceCollector",sender.Id),("databaseType",target.Engine)]);
     log.Emit(inserted==0?"batch_duplicate":"batch_accepted",batch:batch.BatchId.ToString(),fields:[("sourceCollector",sender.Id),("count",batch.Targets.Count)]);
     return Results.Json(new BatchAcknowledgment(true, batch.BatchId, inserted == 0, batch.Mode));
 });

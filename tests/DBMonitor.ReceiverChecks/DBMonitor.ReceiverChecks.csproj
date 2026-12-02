@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/DBMonitor.Infrastructure/DBMonitor.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/DBMonitor.Agent/DBMonitor.Agent.csproj" />
+    <ProjectReference Include="../../src/DBMonitor.Receiver/DBMonitor.Receiver.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../DBMonitor.LegacyAgentHarness/DBMonitor.LegacyAgentHarness.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

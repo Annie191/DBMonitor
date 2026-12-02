@@ -9,6 +9,7 @@ using DBMonitor.Infrastructure;
 using DBMonitor.Portal;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
+using DBMonitor.MySqlDemo;
 
 if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("This local demo uses Windows DPAPI.");
 var root=Path.GetFullPath(Path.Combine(".local","mysql-demo"));
@@ -118,7 +119,10 @@ if(command=="shutdown-mysql"){
  Console.WriteLine("Lab MySQL shutdown requested.");return;
 }
 if(command=="check-live"){
- var options=JsonSerializer.Deserialize<AgentOptions>(File.ReadAllText(FileAt("agent.json")),Wire.Json)!;
+ // The service may be sampling concurrently. Give the one-shot probe its own
+ // cache/spool lock while retaining the real authenticated device and TLS setup.
+ using var probe=new LiveProbeWorkspace(FileAt("live-probes"));
+ var options=JsonSerializer.Deserialize<AgentOptions>(File.ReadAllText(FileAt("agent.json")),Wire.Json)! with{DataDirectory=probe.DirectoryPath};
  var collector=new MySqlCollector(new MySqlQuerySessionFactory(new DpapiMySqlCredentialStore(FileAt("agent-data/credentials"))));
  foreach(var port in new[]{23306,23307}){
   var sample=await collector.Collect(new(){Id="probe",Host="localhost",Port=port,Database="information_schema",DatabaseType="mysql",CredentialRef="mysql-demo"},CancellationToken.None);
@@ -131,7 +135,7 @@ if(command=="check-live"){
  using var legacy=await http.GetAsync("https://localhost:10081/api/v1/agent/config");var old=JsonSerializer.Deserialize<AgentAssignment>(await legacy.Content.ReadAsStringAsync(),Wire.Json)!;
  if(old.Targets.Count!=0)throw new Exception("Legacy Agent received MySQL tasks.");Console.WriteLine("PASS legacy capability negotiation");
  http.DefaultRequestHeaders.Add("X-DBMonitor-Engines","sqlserver,mysql");
- var log=new DiagnosticLog(FileAt("agent-data/logs"),"agent","mysql-demo-agent",true);
+ var log=new DiagnosticLog(Path.Combine(options.DataDirectory,"logs"),"agent","mysql-demo-agent",true);
  var runner=new AgentRunner(options,http,new DatabaseCollector(new SqlCollector(),collector),Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRunner>.Instance,log,new EnrollmentClient(options,http,log));
  if(!await runner.RunOnce(false,CancellationToken.None))throw new Exception("Live batch not acknowledged.");
  Console.WriteLine("PASS real AgentRunner -> HTTPS Receiver -> durable ACK");
@@ -163,7 +167,7 @@ if(command=="check-live"){
  using var unrelated=unrelatedRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));File.WriteAllText(FileAt("untrusted-ca.pem"),unrelated.ExportCertificatePem());
  credentials.Save("wrong-ca",new("dbmonitor",secrets.MonitorPassword,FileAt("untrusted-ca.pem")),null);
  var untrusted=await collector.Collect(target with{CredentialRef="wrong-ca"},CancellationToken.None);if(untrusted.Connected)throw new Exception("Untrusted TLS certificate accepted.");
- Console.WriteLine("PASS actual MySQL untrusted TLS CA rejected");return;
+ Console.WriteLine("PASS actual MySQL untrusted TLS CA rejected");probe.Complete();return;
 }
 if(command=="status"){
  await using var db=await Open(23307);using var sql=db.CreateCommand();sql.CommandText="SHOW REPLICA STATUS";await using var reader=await sql.ExecuteReaderAsync();while(await reader.ReadAsync())Console.WriteLine($"Replica IO={reader["Replica_IO_Running"]}; SQL={reader["Replica_SQL_Running"]}; lag={reader["Seconds_Behind_Source"]}; IO errno={reader["Last_IO_Errno"]}; SQL errno={reader["Last_SQL_Errno"]}");return;

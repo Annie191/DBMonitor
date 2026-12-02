@@ -111,6 +111,43 @@ var equivalent=await SyncCached("equivalent",mixedAssignment,mixedAssignment wit
 Check("equivalent deserialized target values do not rewrite cache",equivalent.CacheUnchanged&&equivalent.Collector.Collected.Count==2);
 Console.WriteLine($"{checks} total agent checks passed with assignment synchronization.");
 
+async Task ReplayPreparationChecks()
+{
+    var dir=Path.Combine(root,"rollback-preparation");Directory.CreateDirectory(Path.Combine(dir,"spool"));
+    var sqlOnly=mixedAssignment with{Targets=[sqlTarget]};
+    await File.WriteAllTextAsync(Path.Combine(dir,"assignment.json"),JsonSerializer.Serialize(sqlOnly,Wire.Json));
+    var receiver=new AssignmentReceiver(sqlOnly);using var http=new HttpClient(receiver);
+    var collector=new RecordingCollector();var options=new AgentOptions{CollectorId="test-agent",ReceiverUrl="https://receiver.test",DataDirectory=dir,ManagedConfiguration=true};
+    var log=new DiagnosticLog(Path.Combine(dir,"logs"),"agent");
+    var runner=new AgentRunner(options,http,collector,NullLogger<AgentRunner>.Instance,log,new EnrollmentClient(options,http,log));
+    var ids=new List<Guid>();
+    for(var i=0;i<12;i++)
+    {
+        var at=DateTimeOffset.UtcNow;var id=Guid.NewGuid();ids.Add(id);
+        var pending=new SampleBatch(1,id,"test-agent","live",at,[new("sql","sql.example.test:1433","instance",true,at,1,null,[])]);
+        await File.WriteAllTextAsync(Path.Combine(dir,"spool",$"{i:00}.json"),JsonSerializer.Serialize(pending,Wire.Json));
+    }
+    Check("rollback drain stays bounded and reports remaining history",!await runner.RunOnce(false,CancellationToken.None,replayOnly:true)&&receiver.Sent.Count==10&&Directory.GetFiles(Path.Combine(dir,"spool")).Length==2);
+    Check("rollback drain never queries databases or creates a fresh batch",collector.Collected.Count==0&&receiver.Sent.All(b=>ids.Contains(b.BatchId)));
+    Check("next drain clears remaining IDs after matching ACKs",await runner.RunOnce(false,CancellationToken.None,replayOnly:true)&&receiver.Sent.Select(b=>b.BatchId).SequenceEqual(ids));
+    foreach(var invalid in new[]{"offline","mixed","wrong-ack","expired"})
+    {
+        var scenario=Path.Combine(root,"rollback-"+invalid);Directory.CreateDirectory(Path.Combine(scenario,"spool"));
+        await File.WriteAllTextAsync(Path.Combine(scenario,"assignment.json"),JsonSerializer.Serialize(sqlOnly,Wire.Json));
+        var assignment=invalid=="mixed"?mixedAssignment:invalid=="expired"?sqlOnly with{License=new("expired",false,"expired",DateTimeOffset.UtcNow.AddDays(-1),2)}:sqlOnly;
+        var fake=new AssignmentReceiver(assignment){ConfigUnavailable=invalid=="offline",WrongAck=invalid=="wrong-ack"};using var client=new HttpClient(fake);
+        var scenarioOptions=options with{DataDirectory=scenario};var recording=new RecordingCollector();var diagnostics=new DiagnosticLog(Path.Combine(scenario,"logs"),"agent");
+        var scenarioRunner=new AgentRunner(scenarioOptions,client,recording,NullLogger<AgentRunner>.Instance,diagnostics,new EnrollmentClient(scenarioOptions,client,diagnostics));
+        var file=Path.Combine(scenario,"spool","history.json");var original=JsonSerializer.SerializeToUtf8Bytes(new SampleBatch(1,Guid.NewGuid(),"test-agent","live",DateTimeOffset.UtcNow,[new("sql","sql.example.test:1433","instance",true,DateTimeOffset.UtcNow,1,null,[])]),Wire.Json);
+        if(invalid!="offline")await File.WriteAllBytesAsync(file,original);
+        if(invalid=="expired")File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddDays(-2));
+        Check(invalid+" cannot report successful rollback preparation",!await scenarioRunner.RunOnce(false,CancellationToken.None,replayOnly:true)&&recording.Collected.Count==0);
+        Check(invalid+" preserves queue and never fabricates a fresh batch",invalid=="offline"?fake.Sent.Count==0:File.ReadAllBytes(file).SequenceEqual(original));
+    }
+}
+await ReplayPreparationChecks();
+Console.WriteLine($"{checks} total Agent checks including rollback preparation passed.");
+
 sealed class RecordingCollector : IDatabaseCollector
 {
     public string DatabaseType=>"test";
@@ -126,13 +163,15 @@ sealed class RecordingCollector : IDatabaseCollector
 sealed class AssignmentReceiver(AgentAssignment assignment) : HttpMessageHandler
 {
     public List<SampleBatch> Sent {get;}=[];
+    public bool ConfigUnavailable {get;init;}
+    public bool WrongAck {get;init;}
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellation)
     {
         object body=Array.Empty<Guid>();var path=request.RequestUri!.AbsolutePath;
-        if(path.EndsWith("/config"))body=assignment;
+        if(path.EndsWith("/config")){if(ConfigUnavailable)return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);body=assignment;}
         else if(path.EndsWith("/batches")){
             var batch=JsonSerializer.Deserialize<SampleBatch>(await request.Content!.ReadAsStringAsync(cancellation),Wire.Json)!;
-            Sent.Add(batch);body=new BatchAcknowledgment(true,batch.BatchId,false,batch.Mode);
+            Sent.Add(batch);body=new BatchAcknowledgment(true,WrongAck?Guid.NewGuid():batch.BatchId,false,batch.Mode);
         }
         return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(body,Wire.Json))};
     }

@@ -8,10 +8,13 @@
     "Legacy/Models.cs": {
       "source": "src/DBMonitor.Contracts/Models.cs",
       "sha256": "a298439646a6f8ea7c53544f5b6047223d80c7eb225f5ed6d6ff94b560320e68"
+    },
+    "Legacy/Diagnostics.cs": {
+      "source": "src/DBMonitor.Contracts/Diagnostics.cs",
+      "sha256": "384c0c81ee3db568f0feab10ae3b1dd6da40ae1d4919737ee8d776dba53e97ce"
     }
   },
   "linked": {
-    "src/DBMonitor.Contracts/Diagnostics.cs": "384c0c81ee3db568f0feab10ae3b1dd6da40ae1d4919737ee8d776dba53e97ce",
     "src/DBMonitor.Contracts/SamplingIntervals.cs": "7af05d90202ce9b192c6e57be40ec9b5459b2693bf1ba33f2f148d352f6212eb",
     "src/DBMonitor.Contracts/ProductVersion.cs": "5621f504ee8565b6c0182aa8495b592419039a337ecde84410b1a87430b126af",
     "src/DBMonitor.Agent/AgentVersion.cs": "65f395addc5b5a8930981b2bb79d1c18fade69644ee757e5ce52572e7c939442",

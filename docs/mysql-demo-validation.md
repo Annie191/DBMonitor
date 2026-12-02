@@ -288,3 +288,29 @@ OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一M
 本次实际运行check_target_engine_form.py 16项、check_mysql_portal_polish.py 34项、MySqlChecks 71项，共121项通过，退出码均为0；management.js与portal.js的Node语法检查通过。两份浏览器脚本均加载工作区JavaScript；新表单测试使用合成目标及代理，并拦截保存请求返回合成配置，没有向运行环境保存实例。已查看.local/mysql-demo/locked-mysql-engine-form.png，确认禁用类型、原连接参数及两项提示显示正常。
 
 修复前记录.local/target-engine-before.log，浏览器日志.local/target-engine-check_target_engine_form.py.log和.local/target-engine-check_mysql_portal_polish.py.log，C#日志.local/target-engine-MySql.log，隔离编译输出.local/target-engine-artifacts。本轮未部署或重启本机Demo、执行真实复制故障或制作正式安装包；更新Portal静态资源后生效。未改变数据库支持实现、协议、存储结构及正式版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 21. 2026-12-03：最新部署后的全模块回归及真实故障重测
+
+按用户要求整体部署产品代码4dd5252后，重新运行19套模块回归661项、Windows升级/卸载隔离35项、真实链路10项、浏览器及真实故障200项，共906项全部通过，退出码0；另有24项Linux专用卸载检查因本机没有可用Linux发行版而跳过，不计通过。新增check_portal_modules_live.py直接检查部署后的各模块页面、20个读取API、账号许可及登录退出，48项通过。
+
+实际停止/恢复SQL线程、制造68秒及83秒延迟，确认线程与延迟告警独立、UNKNOWN不恢复活动延迟事件，并对线程/延迟分别验证第一次健康采样保留、第二次独立健康采样恢复。当前I/O和SQL均Yes、延迟0、复制错误号0，两条告警已恢复；锁助手已退出。
+
+Agent、Receiver、Portal、Demo重新构建并启动；实际提供的24个Portal静态文件与源码一致，部署DLL哈希与故障记录一致。配置、身份、凭据、许可安装密钥、目标绑定及历史保留。全部工具构建、各语言脚本语法检查通过。真实SQL Server域环境、Windows服务和Linux/Docker实机范围仍未验收，没有正式版本发布。
+
+完整模块数量、实机时间戳、合成与真实数据范围及证据路径见[本轮全模块验证报告](full-validation-2026-12-03.md)。本轮日志和备份保存在.local/full-validation-20261203；不再将前述各节“未部署”的历史状态误认为当前状态。
+
+## 22. 2026-12-03：接收侧能力过滤与SQL Server事件边界
+
+补齐托管Receiver接收Batch时的已保存引擎能力校验及数据库事件的SQL Server专属边界，修复提交8c07f69已整体部署。新增41项独立HTTP回归，让真正旧Runner直接访问真实Receiver更新混合缓存、仅上传SQL Server并取得持久化ACK；其余数据库查询使用夹具。已有能力变化递增Revision、审批完整绑定及首页覆盖提示修复重新验证通过。
+
+20套模块702项、8组浏览器/真实故障200项、真实链路10项，共912项最终通过，0项失败；没有将前一轮升级卸载35项重复计入。实际再次停止/恢复SQL线程、制造66秒和81秒延迟，验证UNKNOWN保持及两次独立健康采样恢复；最终线程Yes/Yes、延迟0、错误号0、两条告警恢复，配置/身份/凭据/历史保留。
+
+首次实链路测试遇到原check-live与后台Agent共用队列锁，已将一次性探针缓存/Spool隔离并重跑通过，未修改后台Agent队列锁逻辑。构建零警告、零错误；详细复现、ACK过滤语义、部署证据及未验收边界见[Receiver修复验证报告](receiver-ingestion-validation.md)，日志与备份在.local/receiver-boundary-fix。无协议字段、存储结构或正式版本变化。
+
+## 23. 2026-12-03：混合Spool、零目标重放及回退准备
+
+实际复现冻结旧Runner在本地删除混合历史、零目标不重放，确认仅靠Receiver能力过滤不足以保护旧Spool。当前Agent不再按Assignment缺少目标整批删除，并在启用但零目标时重放；新增先确认SQL Server新配置、只排空历史的回退准备入口。真实Agent命令行经证书固定HTTPS交付原BatchId并保存SQL查询内容后，再启动冻结旧Runner成功；未经准备的旧二进制仍保留原有限制。
+
+21套模块733项、8组浏览器/实机200项、真实链路10项，共943项最终通过，0项失败。其中Agent 43、Receiver 54、Demo清理7、旧Runner 28；ReceiverChecks在Nullable/TreatWarningsAsErrors与额外--warnaserror下Release零警告、零错误。databaseType已进入诊断白名单并验证最终落库；成功探针即时清理，失败现场保留7天并跳过活动/无标记/链接目录，真实成功探针未留下新目录。
+
+修复提交31cc616整体部署并完成真实SQL线程停止、66/81秒延迟、UNKNOWN保持及两次健康采样恢复，最终线程Yes/Yes、延迟0、错误号0，告警恢复，配置/身份/凭据/历史保留。完整命令、旧二进制前置条件、实机时间戳及证据路径见[Spool衔接验证](spool-handoff-validation.md)。本轮日志及备份在.local/spool-handoff-fix，无正式版本发布。
