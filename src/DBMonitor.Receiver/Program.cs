@@ -50,14 +50,25 @@ if(control is not null)
         try{
             var request=await ctx.Request.ReadFromJsonAsync<EnrollmentRequest>();if(request is null)return Results.BadRequest();
             var status=control.RegisterEnrollment(ctx.Request.Headers.Authorization.ToString(),request,ctx.Connection.RemoteIpAddress?.ToString()??"unknown");
+            if(status?.Status is "pending" or "approved")control.RecordEngineCapabilities(request.CollectorId,ctx.Request.Headers["X-DBMonitor-Engines"].ToString());
             return status is null?Results.Unauthorized():Results.Json(status);
         }catch(BadHttpRequestException e){return Results.StatusCode(e.StatusCode);}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest(new{error="invalid_enrollment"});}
     }).RequireRateLimiting("enrollment");
     app.MapGet("/api/v1/enrollments/{id}",(string id,HttpContext ctx)=>{
         ctx.Response.Headers.CacheControl="no-store";
-        var status=control.GetEnrollmentStatus(id,ctx.Request.Headers.Authorization.ToString());return status is null?Results.NotFound():Results.Json(status);
+        var status=control.GetEnrollmentStatus(id,ctx.Request.Headers.Authorization.ToString());
+        if(status is null)return Results.NotFound();
+        try{if(status.Status is "pending" or "approved")control.RecordEngineCapabilities(id,ctx.Request.Headers["X-DBMonitor-Engines"].ToString());}
+        catch(ArgumentException){return Results.BadRequest(new{error="invalid_engine_capabilities"});}
+        return Results.Json(status);
     }).RequireRateLimiting("enrollment");
-    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());return c is null?Results.Unauthorized():Results.Json(control.Assignment(c.Id));});
+    app.MapGet("/api/v1/agent/config",(HttpRequest request)=>{
+        var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();
+        try{
+            var capability=control.RecordEngineCapabilities(c.Id,request.Headers["X-DBMonitor-Engines"].ToString());
+            return Results.Json(control.Assignment(c.Id,capability.Engines));
+        }catch(ArgumentException){return Results.BadRequest(new{error="invalid_engine_capabilities"});}
+    });
     app.MapPost("/api/v1/agent/database-events",async(HttpContext ctx)=>{
         var sender=control.Authenticate(ctx.Request.Headers.Authorization.ToString());
         if(sender is null)return Results.Unauthorized();
@@ -72,7 +83,7 @@ if(control is not null)
             return Results.Json(new BatchAcknowledgment(true,batch.BatchId,duplicate,"database-events"));
         }catch(BadHttpRequestException e){return Results.StatusCode(e.StatusCode);}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest(new{error="invalid_database_events"});}
     });
-    app.MapPost("/api/v1/agent/heartbeat",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var h=await request.ReadFromJsonAsync<AgentHeartbeat>();if(h is null)return Results.BadRequest();control.Heartbeat(c.Id,h);return Results.Ok();}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
+    app.MapPost("/api/v1/agent/heartbeat",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var h=await request.ReadFromJsonAsync<AgentHeartbeat>();if(h is null)return Results.BadRequest();control.Heartbeat(c.Id,h);control.RecordEngineCapabilities(c.Id,request.Headers["X-DBMonitor-Engines"].ToString());return Results.Ok();}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
     app.MapPost("/api/v1/agent/diagnostics",async(HttpRequest request)=>{var c=control.Authenticate(request.Headers.Authorization.ToString());if(c is null)return Results.Unauthorized();try{var events=await request.ReadFromJsonAsync<List<DiagnosticEvent>>();if(events is null||events.Count>50||events.Any(e=>e is null||e.CollectorId!=c.Id||e.Component!="agent"||!e.Valid()))return Results.BadRequest();control.AddDiagnostics(events);control.Cleanup();return Results.Json(events.Select(e=>e.Id));}catch(Exception e) when(e is JsonException or ArgumentException){return Results.BadRequest();}});
 }
 log.Emit("service_started",fields:[("version",ProductVersion.Current)]);
@@ -101,13 +112,14 @@ app.MapPost("/api/v1/batches", async (HttpRequest request, CancellationToken can
     if(control is not null&&batch.Mode=="live")
     {
         var allowed=control.Assignment(sender.Id).Targets;
-        if(batch.Targets.Any(t=>!allowed.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))return Results.StatusCode(403);
+        if(batch.Targets.Any(t=>!allowed.Any(a=>a.Id==t.Id&&a.Kind==t.Kind&&a.DatabaseType==t.DatabaseType&&string.Equals($"{a.Host}:{a.Port}",t.Endpoint,StringComparison.OrdinalIgnoreCase))))return Results.StatusCode(403);
         batch=batch with{Targets=batch.Targets.Select(t=>t with{SourceCollectorId=sender.Id}).ToList()};
     }
     var now = DateTimeOffset.UtcNow;
     if (batch.CollectedAt > now.AddMinutes(5) || batch.CollectedAt < now.AddHours(-25)) return Results.BadRequest(new { error = "outside_ingestion_window" });
     if (batch.Targets.Any(t => string.IsNullOrWhiteSpace(t.Endpoint) || t.Kind is not ("instance" or "listener") || t.ObservedAt > batch.CollectedAt.AddMinutes(1) || t.ObservedAt < now.AddHours(-25) || t.ConnectMilliseconds < 0)) return Results.BadRequest(new { error = "invalid_target_snapshot" });
     if (batch.Targets.Any(t => t.Queries is null || t.Queries.Count > 20 || t.Queries.Any(q => q is null || q.Rows is null || q.Rows.Count > 1000))) return Results.BadRequest(new { error = "query_limits" });
+    if(batch.Targets.Any(t=>t.DatabaseType is not ("sqlserver" or "mysql")||t.DatabaseType=="mysql"&&(t.Kind!="instance"||t.Queries.Any(q=>q.Name is not ("identity" or "mysql_status" or "mysql_variables" or "mysql_replication" or "mysql_databases")))))return Results.BadRequest(new{error="invalid_engine_queries"});
     if(batch.Targets.Any(t=>t.Sampling is {Valid:false}||t.Queries.Any(q=>q.ObservedAt is { } time&&(time>t.ObservedAt.AddSeconds(30)||time<t.ObservedAt.AddMinutes(-15)))))return Results.BadRequest(new{error="invalid_query_time_or_sampling_profile"});
     if(batch.Targets.Any(t=>t.Kind=="listener"&&t.Queries.Any(q=>q.Name is not ("identity" or "auth"))))return Results.BadRequest(new{error="listener_query_scope"});
     // Body upload may have crossed the commercial deadline; check again before persistence.

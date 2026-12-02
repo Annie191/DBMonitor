@@ -21,7 +21,7 @@ public static class ManagementEndpoints
             if(control is null)return Results.Json(new{enabled=false});
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=settings.DatabasePath,Mode=SqliteOpenMode.ReadOnly}.ToString());db.Open();
             var sources=ControlStore.Rows(db,null,"SELECT target_id,collector_id,observed_at FROM selected_sources");
-            return Results.Json(new{enabled=true,configuration=control.Read(),heartbeats=control.Heartbeats(),sources,enrollment=control.EnrollmentOverview(),receiverUrl=settings.ReceiverUrl,receiverCertificateSha256=settings.ReceiverCertificateSha256});
+            return Results.Json(new{enabled=true,configuration=control.Read(),heartbeats=control.Heartbeats(),capabilities=control.EngineCapabilities(),sources,enrollment=control.EnrollmentOverview(),receiverUrl=settings.ReceiverUrl,receiverCertificateSha256=settings.ReceiverCertificateSha256});
         }).RequireAuthorization();
         app.MapPost("/api/management/enrollment-codes",async(HttpContext ctx,IAntiforgery csrf)=>{
             await csrf.ValidateRequestAsync(ctx);if(control is null)return Results.Conflict();

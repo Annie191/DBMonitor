@@ -4,8 +4,9 @@ using Microsoft.Data.SqlClient;
 
 namespace DBMonitor.Agent;
 
-public sealed class SqlCollector
+public sealed class SqlCollector : IDatabaseCollector
 {
+    public string DatabaseType=>"sqlserver";
     // Fixed read-only queries. Diagnostic SQL text is bounded and sanitized.
     private static readonly (string Name, string Sql)[] Queries = [
         ("identity", "SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) server_name, CONVERT(nvarchar(128),SERVERPROPERTY('ComputerNamePhysicalNetBIOS')) physical_host, CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion')) product_version, CONVERT(nvarchar(128),SERVERPROPERTY('Edition')) edition, CONVERT(int,SERVERPROPERTY('IsHadrEnabled')) is_hadr_enabled, SYSDATETIMEOFFSET() sql_time;"),

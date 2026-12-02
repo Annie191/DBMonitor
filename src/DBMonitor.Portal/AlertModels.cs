@@ -24,6 +24,8 @@ public sealed record AlertRule(string Id, string Name, bool Enabled, string Seve
         new("long_io", "持续未完成 I/O", true, "critical", 15000, 1, 2, true),
         new("disk_space", "磁盘剩余空间不足", true, "warning", 20, 2, 2, true),
         new("disk_critical", "磁盘空间即将耗尽", true, "critical", 10, 1, 2, true),
+        new("mysql_replication", "MySQL 复制线程异常", true, "critical", 0, 1, 2, true),
+        new("mysql_replication_lag", "MySQL 复制延迟偏高", true, "warning", 60, 2, 2, true),
         new("backup_full", "全量备份超期或缺失", true, "critical", 0, 1, 1, true),
         new("backup_diff", "差异备份超期或缺失", true, "warning", 0, 1, 1, true),
         new("backup_log", "日志备份超期或缺失", true, "critical", 0, 1, 1, true),

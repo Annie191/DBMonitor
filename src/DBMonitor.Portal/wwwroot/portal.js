@@ -29,16 +29,18 @@ const titles = {
  alertHistory:['告警中心','ALERT HISTORY','追踪告警触发、恢复与通知结果，默认查询最近一个月。'],
  notifications:['通知配置','NOTIFICATION CHANNELS','自行配置邮件和短信网关，按级别发送触发与恢复通知。'],
  collectors:['采集状态','COLLECTORS & ADAPTERS','检查采集链路、查询可见范围和数据库接入能力。'],
- management:['接入配置','MONITORING CONFIGURATION','审批新代理接入，添加 SQL 实例或 Listener，并安排负责采集的代理。'],
+ management:['接入配置','MONITORING CONFIGURATION','审批新代理接入，添加 SQL Server / MySQL 实例，并安排负责采集的代理。'],
  diagnostics:['诊断日志','DIAGNOSTIC LOGS','定位采集、上报、配置与服务端处理中的故障。']
 };
 const queryNames = {backup_inventory:'最近成功备份',backup_history:'备份完成记录',backup_jobs:'SQL Agent 备份作业',backup_running:'运行中备份',identity:'实例身份',auth:'连接认证',instances:'实例资源',databases:'数据库状态',ag_replicas:'AG 副本',ag_databases:'AG 数据库',listeners:'Listener',blocking:'活动请求 / 阻塞',file_io_counters:'文件 I/O',performance_counters:'性能计数器',io_pending:'待完成 I/O',session_context:'会话与 SQL 上下文',deadlock_reports:'死锁事件明细',volume_capacity:'磁盘容量'};
-const metrics = {batchRate:['批处理速率','batch/s','#148d80'],connections:['用户连接数','个','#548ccc'],memoryMiB:['SQL 进程内存','MiB','#7d83b8'],ioMiB:['磁盘 I/O 吞吐','MiB/s','#ba9051'],readLatency:['文件读延迟','ms','#478fc2'],writeLatency:['文件写延迟','ms','#d08b59'],deadlocks:['区间死锁次数','次/采样区间','#c46978'],pendingIoMs:['最长未完成 I/O','ms','#8876b9'],diskFreePercent:['最低磁盘剩余比例','%','#b5754b']};
+Object.assign(queryNames,{mysql_status:'状态计数',mysql_variables:'实例参数',mysql_replication:'经典复制',mysql_databases:'数据库清单'});
+const metrics = {qps:['MySQL QPS','queries/s','#148d80'],threadsRunning:['MySQL 活动线程','个','#548ccc'],batchRate:['批处理速率','batch/s','#148d80'],connections:['用户连接数','个','#548ccc'],memoryMiB:['SQL 进程内存','MiB','#7d83b8'],ioMiB:['磁盘 I/O 吞吐','MiB/s','#ba9051'],readLatency:['文件读延迟','ms','#478fc2'],writeLatency:['文件写延迟','ms','#d08b59'],deadlocks:['区间死锁次数','次/采样区间','#c46978'],pendingIoMs:['最长未完成 I/O','ms','#8876b9'],diskFreePercent:['最低磁盘剩余比例','%','#b5754b']};
 const badge = (text,type='ok') => `<span class="status ${type}"><span class="dot"></span>${esc(text)}</span>`;
 const usableQuery = (target,q) => {if(q?.status!=='ok')return false;if(!q.observedAt)return true;const profile=target.sampling??{},interval=['auth','listeners'].includes(q.name)?(profile.inventorySeconds??300):['databases','volume_capacity','deadlock_reports'].includes(q.name)?(profile.stateSeconds??60):(profile.performanceSeconds??15),age=(new Date(target.observedAt)-new Date(q.observedAt))/1000;return age>=-30&&age<=Math.max(45,interval*2);};
 const rows = (target,name) => target?.queries?.find(q=>q.name===name&&usableQuery(target,q))?.rows ?? [];
 const queryOk = (target,name) => target?.queries?.some(q=>q.name===name&&usableQuery(target,q))===true;
-const targets = () => (state.data?.expectedTargets ?? []).map(expected=>({...expected,...state.data?.batch?.targets?.find(t=>t.id===expected.id)}));
+const allTargets = () => (state.data?.expectedTargets ?? []).map(expected=>({...expected,...state.data?.batch?.targets?.find(t=>t.id===expected.id)}));
+const targets = () => allTargets().filter(t=>state.engine==='all'||(t.databaseType??'sqlserver')===state.engine);
 const instances = () => targets().filter(t=>t.kind==='instance');
 const localReplica = t => rows(t,'ag_replicas').find(r=>r.is_local===true&&(!t.agGroup||String(r.group_id??r.ag_name)===t.agGroup));
 const age = target => target?.observedAt ? (Date.now()-new Date(target.observedAt))/1000 : Infinity;
@@ -48,6 +50,8 @@ function health(t) {
  if(age(t)<-30)return ['时钟偏差','unknown'];
  if(age(t)>180)return ['数据过期','unknown'];
  if(!t.connected)return ['连接失败','bad'];
+ if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')return MySqlUI.status(t);
+ if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='unknown')return MySqlUI.status(t);
  if(t.queries?.some(q=>q.status!=='ok'))return ['部分采集失败','warn'];
  const replicas=rows(t,'ag_replicas').filter(r=>r.is_local===true);
  if(replicas.some(replica=>replica.synchronization_health_desc!=='HEALTHY'||replica.connected_state_desc!=='CONNECTED'))return ['同步需关注','warn'];
@@ -61,10 +65,18 @@ function issues() {
   const [label,type]=health(t);
   if(type==='unknown'||!t.connected){add({name:t.name,title:label,detail:type==='unknown'?'当前状态无法确定，请检查采集时间和链路。':`数据库连接未成功，错误号 ${t.errorNumber ?? '未知'}。`,type});continue;}
   for(const q of t.queries ?? [])if(q.status!=='ok')add({name:t.name,title:`${queryNames[q.name]??q.name}采集失败`,detail:`状态 ${q.status} · 错误号 ${q.errorNumber ?? '未知'}`,type:'warn'});
+  if(t.databaseType==='mysql'&&queryOk(t,'mysql_replication')&&MySqlUI.status(t)[1]==='bad')add({name:t.name,title:'MySQL 复制线程异常',ruleId:'mysql_replication',detail:'复制线程停止或返回错误；延迟观测单独判断，请查看集群与复制。',type:'bad'});
   for(const replica of rows(t,'ag_replicas').filter(r=>r.is_local===true))if(replica.synchronization_health_desc!=='HEALTHY'||replica.connected_state_desc!=='CONNECTED')add({name:t.name,title:'AG 副本状态异常',detail:`${replica.ag_name??'未知 AG'} · ${replica.synchronization_health_desc ?? '未知'} / ${replica.connected_state_desc ?? '未知'}`,type:'bad'});
   for(const r of rows(t,'ag_databases').filter(r=>r.is_local&&(r.is_suspended||r.synchronization_health_desc!=='HEALTHY')))add({name:t.name,title:`${r.database_name} 同步需关注`,detail:`${r.synchronization_state_desc ?? '未知'}${r.is_suspended?' · 已挂起':''}`,type:'warn'});
   const blocking=rows(t,'blocking').filter(r=>Number(r.blocking_session_id)>0);
   if(blocking.length)add({name:t.name,title:`${blocking.length} 个请求正在等待阻塞解除`,detail:'当前采样观察到阻塞，查看性能页中的活动请求。',type:'warn'});
+ }
+ for(const incident of AttentionUI.activeChecks()){
+  const target=targets().find(t=>t.id===incident.target_id&&t.databaseType==='mysql');
+  if(!target||!['mysql_replication','mysql_replication_lag'].includes(incident.rule_id))continue;
+  const index=found.findIndex(problem=>problem.targetId===target.id&&problem.ruleId===incident.rule_id);
+  const problem={targetId:target.id,name:target.name,title:incident.title,ruleId:incident.rule_id,incidentId:incident.id,type:incident.severity==='critical'?'bad':'warn',detail:`服务端未恢复告警 · 触发于 ${date(incident.triggered_at)}；查看告警中心了解详情。`};
+  if(index>=0)found[index]=problem;else found.push(problem);
  }
  return found;
 }
@@ -72,11 +84,11 @@ const kpi = (label,value,note,style='') => `<div class="card kpi"><div class="kp
 const table = (heads,body) => `<div class="table-wrap"><table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td colspan="${heads.length}" class="empty">暂无可用数据</td></tr>`}</tbody></table></div>`;
 const card = (title,body,aside='') => `<section class="card wide"><div class="card-head"><h2>${title}</h2>${aside}</div>${body}</section>`;
 function engineCards() {
- const count=instances().length, good=instances().filter(t=>health(t)[1]==='ok').length;
- return `<div class="engine-cards"><button class="card engine-card available" data-engine="sqlserver"><div class="engine-title"><i></i>SQL Server</div><div class="engine-number">${count}<small>个实例 · ${targets().filter(t=>t.kind==='listener').length} 个 Listener</small></div><div class="engine-caption"><span>Always On / 实例性能</span><span>${good} / ${count} 状态正常</span></div></button>${['Oracle','MySQL'].map(name=>`<button class="card engine-card unavailable" data-engine="${name.toLowerCase()}"><div class="engine-title ${name.toLowerCase()}"><i></i>${name}</div><div class="engine-number">未接入</div><div class="engine-caption"><span>${name==='Oracle'?'Data Guard / RAC':'复制 / InnoDB'}</span><span>适配器待实现</span></div></button>`).join('')}</div>`;
+ return `<div class="engine-cards">${['sqlserver','mysql','oracle'].map(engine=>{const items=allTargets().filter(t=>t.kind==='instance'&&(t.databaseType??'sqlserver')===engine);return `<button class="card engine-card" data-engine="${engine}"><div class="engine-title">${esc(engine==='sqlserver'?'SQL Server':engine==='mysql'?'MySQL':'Oracle')}</div><div class="engine-number">${engine==='oracle'?'规划中':items.length}</div><div class="engine-caption">${items.filter(t=>health(t)[1]==='ok').length} / ${items.length}</div></button>`;}).join('')}</div>`;
 }
 function targetTable() {
  return table(['实例 / 入口','采集状态','角色 / 落点','数据库','认证 / 加密','最近采集'],targets().filter(t=>`${t.name} ${t.endpoint}`.toLowerCase().includes(state.search.toLowerCase())).map(t=>{
+  if(t.databaseType==='mysql')return `<tr><td><button class="instance-link" data-target="${esc(t.id)}">${esc(t.name)}</button><span class="subtext">MySQL · ${esc(t.endpoint)}</span></td><td>${badge(...health(t))}</td><td>${badge(...MySqlUI.status(t))}</td><td>${queryOk(t,'mysql_databases')?rows(t,'mysql_databases').length:'—'}</td><td>MySQL · TLS VerifyFull</td><td>${esc(date(t.observedAt))}</td></tr>`;
   const identity=rows(t,'identity')[0], auth=rows(t,'auth')[0], replica=localReplica(t);
   const role=t.kind==='listener'?(identity?.server_name??'未知'):replica?.role_desc==='PRIMARY'?'主副本':replica?.role_desc==='SECONDARY'?'辅助副本':replica?.role_desc??'—';
   return `<tr><td><button class="instance-link" data-target="${esc(t.id)}">${esc(t.name)}</button><span class="subtext mono">${esc(t.endpoint)}</span><span class="subtext">${esc(t.environment??'')} · 来源 ${esc(t.sourceCollectorId??state.data?.collectorId??'—')}</span></td><td>${badge(...health(t))}</td><td>${esc(role)}<span class="subtext">${t.kind==='listener'?'应用连接入口':esc(replica?.ag_name??'SQL 实例')}</span></td><td>${t.kind==='listener'?'—':t.connected&&queryOk(t,'databases')?fmt(rows(t,'databases').length):'—'}</td><td>${esc(auth?.auth_scheme??'—')}<span class="subtext">${auth?`加密 ${esc(auth.encrypt_option)}`:'未取得连接信息'}</span></td><td>${t.observedAt?esc(clock(t.observedAt)):'—'}<span class="subtext">${Number.isFinite(age(t))?`${fmt(Math.max(0,age(t)))} 秒前`:'等待采集'}</span></td></tr>`;
@@ -116,7 +128,7 @@ function performanceCard(metric) {
 }
 function overview() {
  const list=instances(),problems=issues(),clusters=ClusterUI.build();
- return engineCards()+`<div class="kpis">${kpi('SQL 实例正常',`${list.filter(t=>health(t)[1]==='ok').length}<small> / ${list.length}</small>`,'包括主副本与辅助副本','teal')}${kpi('高可用集群',clusters.groups.length,clusters.unidentified.length?'另有实例待确认 AG 归属':'按环境 + AG 唯一标识汇总')}${kpi('当前检查问题',problems.length,'基于本次有效采样',problems.length?'orange':'')}${kpi('最近接收',state.data?.receivedAt?clock(state.data.receivedAt):'—','Windows → HTTPS → Ubuntu')}</div>`+
+ return engineCards()+`<div class="kpis">${kpi('DB 实例正常',`${list.filter(t=>health(t)[1]==='ok').length}<small> / ${list.length}</small>`,'包括主副本与辅助副本','teal')}${kpi('高可用集群',clusters.groups.length,clusters.unidentified.length?'另有实例待确认 AG 归属':'按环境 + AG 唯一标识汇总')}${kpi('当前检查问题',problems.length,'当前采样与服务端未恢复告警',problems.length?'orange':'')}${kpi('最近接收',state.data?.receivedAt?clock(state.data.receivedAt):'—','Agent → HTTPS → Receiver')}</div>`+
  `<div class="grid-main">${AttentionUI.render()}${ClusterUI.compact()}</div>`+
  card('实例与连接入口',targetTable(),'<button class="link-button" data-page="inventory">查看数据库 →</button>');
 }
@@ -129,7 +141,7 @@ function inventory() {
 function performance() {
  const t=instances().find(t=>t.id===state.target),requests=rows(t,'blocking');
  return `<div class="card wide"><div class="card-head"><div class="instance-title"><span class="engine-tag">SQL Server</span><h2>${esc(t?.name??'选择实例')}</h2></div>${historyControls()}</div><div class="data-note">速率按相邻采样差值计算；SQL 重启、计数器归零或间隔超过 180 秒时不连线。磁盘无操作时延迟显示为空。</div></div>`+
- `<div class="grid-equal">${Object.keys(metrics).map(performanceCard).join('')}</div>`+
+ `<div class="grid-equal">${Object.keys(metrics).filter(k=>!['qps','threadsRunning'].includes(k)).map(performanceCard).join('')}</div>`+
  capacityTable(t)+card('当前活动用户请求',table(['会话','数据库 ID','状态','阻塞会话','等待类型','等待 / 已执行','CPU / 逻辑读'],requests.map(r=>`<tr><td>${esc(r.session_id)}</td><td>${esc(r.database_id)}</td><td>${esc(r.status)}</td><td>${r.blocking_session_id?badge(r.blocking_session_id,'warn'):'—'}</td><td>${esc(r.wait_type??'—')}</td><td>${fmt(r.wait_time)} / ${fmt(r.total_elapsed_time)} ms</td><td>${fmt(r.cpu_time)} ms / ${fmt(r.logical_reads)}</td></tr>`).join(''))+'<div class="data-note">最多返回耗时最长的 50 个活动用户请求；相关 SQL 和客户端上下文可在告警详情查看。</div>');
 }
 function capacityTable(t) {
@@ -140,25 +152,35 @@ function capacityTable(t) {
   return `<tr><td><strong>${esc(r.volume_mount_point||'未提供')}</strong><span class="subtext">${esc(r.logical_volume_name||r.file_system_type||'')}</span></td><td>${ok?fmt(r.total_bytes/1073741824,2)+' GiB':'—'}</td><td>${ok?fmt(r.available_bytes/1073741824,2)+' GiB':'—'}</td><td>${percent===null?'未知':fmt(percent,2)+'%'}</td><td>${fmt(r.database_file_count)}</td></tr>`;
  }).join(''))+'<div class="data-note">显示 SQL 数据、日志及 tempdb 文件所在卷的实际可用空间，按卷去重；不代表数据库文件内部空闲页。趋势取每次采样的最低剩余比例。缺失数据表示未知；容量告警阈值在告警规则中配置。</div>');
 }
-function problemRows(list) {return list.map(p=>`<div class="event"><span class="dot ${p.type}"></span><div><strong>${esc(p.title)}</strong><p>${esc(p.name)} · ${esc(p.detail)}</p></div><span class="tail">${badge(p.type==='bad'?'异常':p.type==='unknown'?'未知':'关注',p.type)}</span></div>`).join('');}
+function problemRows(list) {return list.map(p=>`<div class="event" data-check-rule="${esc(p.ruleId??'')}" data-check-incident="${esc(p.incidentId??'')}"><span class="dot ${p.type}"></span><div><strong>${esc(p.title)}</strong><p>${esc(p.name)} · ${esc(p.detail)}</p></div><span class="tail">${badge(p.type==='bad'?'异常':p.type==='unknown'?'未知':'关注',p.type)}</span></div>`).join('');}
 function alerts() {
  const list=issues();
- return `<div class="callout">此页反映当前采样。持久化告警、确认、历史和通知结果请到「告警中心」查看；邮件和短信通道在「通知配置」中设置。</div>`+
- `<div class="kpis">${kpi('当前问题',list.length,'包含连接、查询和集群异常')}${kpi('连接异常',targets().filter(t=>t.observedAt&&!t.connected&&age(t)<=180).length,'仅统计新鲜采样')}${kpi('数据状态未知',targets().filter(t=>health(t)[1]==='unknown').length,'过期、缺失或时钟偏差')}${kpi('查询失败',targets().reduce((n,t)=>n+(t.queries??[]).filter(q=>q.status!=='ok').length,0),'基于最近批次')}</div>`+
+ return `<div class="callout">${esc(AttentionUI.checkNotice())} 告警详情、确认、历史和通知结果请到「告警中心」查看。</div>`+
+ `<div class="kpis">${kpi('当前问题',list.length,'包含采样问题和未恢复复制告警')}${kpi('连接异常',targets().filter(t=>t.observedAt&&!t.connected&&age(t)<=180).length,'仅统计新鲜采样')}${kpi('数据状态未知',targets().filter(t=>health(t)[1]==='unknown').length,'过期、缺失或时钟偏差')}${kpi('查询失败',targets().reduce((n,t)=>n+(t.queries??[]).filter(q=>q.status!=='ok').length,0),'基于最近批次')}</div>`+
  card('当前检查结果',list.length?problemRows(list):'<div class="health-message"><div class="health-ring">✓</div><div><h3>当前检查未发现异常</h3><p>采集数据新鲜，实例与同步状态正常。</p></div></div>');
 }
 function collectors() {
- const list=targets(),fresh=list.every(t=>health(t)[1]!=='unknown'),batch=state.data?.batch;
- return card('Windows 域内采集器',`<div class="padded"><div class="info-grid"><div class="info-item"><span>采集器</span><strong>${esc(state.data?.collectorId==='@fleet'?'多代理协同':state.data?.collectorId??'—')}</strong><small class="subtext">Windows 集成身份验证</small></div><div class="info-item"><span>数据时效</span>${badge(fresh?'最近采样可用':'需要检查',fresh?'ok':'unknown')}<small class="subtext">超过 180 秒标记为过期</small></div><div class="info-item"><span>覆盖目标</span><strong>${list.length} 个</strong><small class="subtext">${instances().length} 个实例 + ${list.filter(t=>t.kind==='listener').length} 个入口</small></div></div><div class="split-stat"><span>源采集时间</span><strong>${esc(date(batch?.collectedAt))}</strong></div><div class="split-stat"><span>Ubuntu 接收时间</span><strong>${esc(date(state.data?.receivedAt))}</strong></div><div class="split-stat"><span>上报 / 管理端口</span><strong>HTTPS 10081 / HTTPS 8443</strong></div><div class="split-stat"><span>采样频率</span><strong>每轮完成后间隔 60 秒</strong></div></div>`)+
- card('查询可见范围',table(['目标','查询','状态','错误号'],list.flatMap(t=>(t.queries??[]).map(q=>`<tr><td>${esc(t.name)}</td><td>${esc(queryNames[q.name]??q.name)}</td><td>${badge(q.status,q.status==='ok'?'ok':'warn')}</td><td>${q.errorNumber??'—'}</td></tr>`)).join('')))+
- `<div class="adapter-grid"><section class="card adapter"><span class="engine-tag">SQL Server</span><h3>Windows Agent</h3><p>实例、数据库、AG、请求与性能计数器。</p>${badge('已接入')}</section><section class="card adapter"><h3>Oracle</h3><p>版本、Service Name、RAC / Data Guard 与只读账户待配置。</p>${badge('适配器待实现','unknown')}</section><section class="card adapter"><h3>MySQL</h3><p>版本、实例端点、复制通道与只读账户待配置。</p>${badge('适配器待实现','unknown')}</section></div>`;
+ const list=targets(),batch=state.data?.batch;
+ const fresh=list.length>0&&list.every(t=>t.observedAt&&age(t)<=180&&age(t)>=-30);
+ const count=engine=>allTargets().filter(t=>(t.databaseType??'sqlserver')===engine).length;
+ const queryRows=list.flatMap(t=>{
+  const names=t.databaseType==='mysql'?['identity','mysql_status','mysql_variables','mysql_replication','mysql_databases']:(t.queries??[]).map(q=>q.name);
+  return names.map(name=>{
+   const q=t.queries?.find(q=>q.name===name),usable=q&&usableQuery(t,q)&&age(t)<=180&&age(t)>=-30;
+   const status=!q?'尚未采集':q.status!=='ok'?q.status:!usable?'数据过期':q.status;
+   return `<tr data-query="${esc(name)}" data-query-target="${esc(t.id)}"><td>${esc(t.name)}<span class="subtext">${t.databaseType==='mysql'?'MySQL':'SQL Server'}</span></td><td>${esc(queryNames[name]??name)}<span class="subtext mono">${esc(name)}</span></td><td>${badge(status,!q?'unknown':q.status!=='ok'?'warn':usable?'ok':'unknown')}</td><td>${esc(q?.errorNumber??'—')}</td><td>${esc(date(q?.observedAt??t.observedAt))}</td></tr>`;
+  });
+ }).join('');
+ return card('Windows 采集器 · SQL Server / MySQL',`<div class="padded"><div class="info-grid"><div class="info-item"><span>采集器</span><strong>${esc(state.data?.collectorId==='@fleet'?'多代理协同':state.data?.collectorId??'—')}</strong><small class="subtext">新版 Windows Agent 支持 SQL Server / MySQL 双引擎</small></div><div class="info-item"><span>数据时效</span>${badge(fresh?'最近采样可用':'等待新鲜采样',fresh?'ok':'unknown')}<small class="subtext">超过 180 秒标记为过期</small></div><div class="info-item"><span>当前范围</span><strong>${list.length} 个目标</strong><small class="subtext">${instances().length} 个实例 + ${list.filter(t=>t.kind==='listener').length} 个入口</small></div></div><div class="split-stat"><span>源采集时间</span><strong>${esc(date(batch?.collectedAt))}</strong></div><div class="split-stat"><span>Receiver 接收时间</span><strong>${esc(date(state.data?.receivedAt))}</strong></div><div class="data-note">采集周期以 Agent 已应用的配置为准，可在接入管理中查看。MySQL 每轮采集下列五组查询；空的复制通道结果表示未配置副本通道。</div></div>`)+
+ `<div class="adapter-grid"><section class="card adapter"><h3>SQL Server</h3><p>Windows 集成身份验证；采集实例、数据库、AG、请求与性能计数器。</p>${badge(count('sqlserver')?'已接入':'可接入',count('sqlserver')?'ok':'unknown')}</section><section class="card adapter"><h3>MySQL</h3><p>Agent 本机凭据与 TLS VerifyFull；采集身份、状态、参数、经典复制与数据库清单。</p>${badge(count('mysql')?'已接入 Demo':'Demo 可接入',count('mysql')?'ok':'unknown')}</section><section class="card adapter"><h3>Oracle</h3><p>规划支持，尚未实现采集适配器。</p>${badge('规划中','unknown')}</section></div>`+
+ card('采集查询与状态',table(['目标 / 引擎','查询组','状态','错误号','采集时间'],queryRows));
 }
 function render(force=false) {
  if(!pageAllowed(state.page))state.page=['overview','access','alertHistory','management','account'].find(pageAllowed)??'account';
  if(!state.data&&!AlertUI.owns(state.page)&&!ManagementUI.owns(state.page)&&!AccessUI.owns(state.page))return;
  const chartSelection=ChartUI.capture();
  const focused=document.activeElement?.id,selection=['search','clusterSearch'].includes(focused)?$(focused)?.selectionStart:null;
- const title=titles[state.page];$('pageTitle').textContent=title[0];$('breadcrumbTitle').textContent=title[0];$('eyebrow').textContent=title[1];$('pageSubtitle').textContent=title[2];
+ const title=state.engine==='mysql'&&state.page==='performance'?['MySQL 性能趋势','MYSQL PERFORMANCE','连接数、活动线程与查询速率。']:state.engine==='mysql'&&state.page==='topology'?['MySQL 集群与复制','MYSQL REPLICATION','查看经典复制通道、线程状态、GTID 和延迟。']:titles[state.page];$('pageTitle').textContent=title[0];$('breadcrumbTitle').textContent=title[0];$('eyebrow').textContent=title[1];$('pageSubtitle').textContent=title[2];
  document.querySelectorAll('.nav [data-page]').forEach(el=>{el.hidden=!defaultPage(el.dataset.page);el.style.display=el.hidden?'none':'';el.classList.toggle('active',el.dataset.page===navGroup(state.page));el.setAttribute('aria-current',el.dataset.page===navGroup(state.page)?'page':'false');});
  sectionNavigation();
  $('lastSample').textContent=`最近采集 ${date(state.data?.batch?.collectedAt)}`;
@@ -187,8 +209,9 @@ function render(force=false) {
   const replacement=document.querySelector('.incident-body');if(replacement&&scroll!==undefined){document.querySelectorAll('.context-event').forEach(e=>e.open=open.includes(e.querySelector('summary')?.textContent));if(focusedDetail)document.querySelector('.incident-drawer')?.focus({preventScroll:true});replacement.scrollTop=scroll;}
   DiagnosisUI.restoreReading(diagnosisReading);
  }
- else if(state.engine==='oracle'||state.engine==='mysql') $('content').innerHTML=`<div class="card empty"><div class="empty-icon">◇</div><h2>${state.engine==='oracle'?'Oracle':'MySQL'} 尚未接入</h2><p>当前没有该数据库类型的实际采集数据。</p><p>后续接入后将在这里展示实例、复制与性能信息。</p><button data-engine="sqlserver">查看已接入的 SQL Server →</button></div>`;
- else $('content').innerHTML=({overview,inventory,topology:ClusterUI.render,performance,alerts,collectors}[state.page])();
+ else if(state.engine==='mysql'||['inventory','performance'].includes(state.page)&&instances().find(t=>t.id===state.target)?.databaseType==='mysql') $('content').innerHTML=MySqlUI.render();
+ else if(state.engine==='oracle') $('content').innerHTML=`<div class="card empty"><div class="empty-icon">◇</div><h2>${state.engine==='oracle'?'Oracle':'MySQL'} 尚未接入</h2><p>当前没有该数据库类型的实际采集数据。</p><p>后续接入后将在这里展示实例、复制与性能信息。</p><button data-engine="sqlserver">查看已接入的 SQL Server →</button></div>`;
+ else $('content').innerHTML=({overview,inventory,topology:()=>ClusterUI.render()+MySqlUI.topology(),performance,alerts,collectors}[state.page])();
  ChartUI.bind($('content'),state.history,state.target,state.hours,metrics,chartSelection);
  if(['search','clusterSearch'].includes(focused)&&$(focused)){$(focused).focus();$(focused).setSelectionRange(selection,selection);}
 }
@@ -233,11 +256,11 @@ const mfaLogin=document.createElement('details');mfaLogin.className='mfa-login';
 $('loginForm').addEventListener('submit',async event=>{event.preventDefault();$('loginSubmit').disabled=true;$('loginError').textContent='';try{if(!state.csrf)await getSession();await api('/api/login',{username:$('username').value.trim(),password:$('password').value,code:$('loginCode').value.trim()});$('password').value='';$('loginCode').value='';await getSession();await refresh();}catch(error){$('loginError').textContent=error.message;}finally{$('loginSubmit').disabled=false;}});
 $('logout').addEventListener('click',async()=>{try{await api('/api/logout',{});showLogin();await getSession();}catch(error){$('connectionBanner').classList.remove('hidden');$('connectionBanner').textContent=error.message;}});
 $('refresh').addEventListener('click',refresh);
-$('engineFilter').addEventListener('change',event=>{state.engine=event.target.value;render();ClusterUI.load();});
+$('engineFilter').addEventListener('change',event=>{state.engine=event.target.value;if(!instances().some(t=>t.id===state.target))state.target=instances()[0]?.id;render();loadHistory();ClusterUI.load();});
 document.addEventListener('click',event=>{
  const page=event.target.closest('[data-page]'),engine=event.target.closest('[data-engine]'),target=event.target.closest('[data-target]');
  if(page){const next=pageAllowed(page.dataset.page)?page.dataset.page:defaultPage(page.dataset.page);if(!next)return;state.page=next;if(page.dataset.alertSection)AlertUI.tab=page.dataset.alertSection;render(true);AttentionUI.load();loadHistory();BackupUI.load();AlertUI.load(state.page,true);ManagementUI.load(state.page,true);AccessUI.load(state.page,true);if(hasPermission('alerts.read'))ClusterUI.load();}
- if(engine){state.engine=engine.dataset.engine;$('engineFilter').value=state.engine;render();}
+ if(engine){state.engine=engine.dataset.engine;$('engineFilter').value=state.engine;if(!instances().some(t=>t.id===state.target))state.target=instances()[0]?.id;render();loadHistory();}
  if(target){if(targets().find(t=>t.id===target.dataset.target)?.kind==='listener'){ClusterUI.openForTarget(target.dataset.target);return;}else{state.target=target.dataset.target;state.page='inventory';}render();}
 });
 document.addEventListener('change',event=>{if(event.target.id==='targetSelect'){state.target=event.target.value;render();loadHistory();}if(event.target.id==='rangeSelect'){state.hours=Number(event.target.value);render();loadHistory();}});

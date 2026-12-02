@@ -4,3 +4,5 @@
 .mg-approval-targets{grid-column:1/-1;border:1px solid var(--line,#dce3ed);border-radius:8px;padding:16px;display:grid;gap:12px}.mg-command{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f5fa;padding:16px;border-radius:8px}.mg-new-agent{flex-wrap:wrap}
 
 .mg-danger{color:#ad2837;border-color:#e4b6bd;background:#fff}.mg-danger:hover{background:#fff1f3}.mg-form>.mg-intro{grid-column:1/-1;border:0;border-radius:6px}.mg-form>.mg-intro p+p{margin-top:8px}
+.mg-engine-capabilities{line-height:1.7}
+td.mg-engine-capabilities{white-space:normal;min-width:200px;max-width:260px;overflow-wrap:anywhere}

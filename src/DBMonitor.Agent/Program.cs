@@ -7,6 +7,7 @@ using DBMonitor.Agent;
 using DBMonitor.Contracts;
 
 if(args.Contains("--version")){Console.WriteLine(ProductVersion.Current);return 0;}
+if(args.Contains("--store-mysql-credential"))return MySqlCredentialCommand.Run(args);
 string? configPath = Environment.GetEnvironmentVariable("DBMONITOR_AGENT_CONFIG");
 for (var i = 0; i < args.Length - 1; i++) if (args[i] == "--config") configPath = args[i + 1];
 configPath ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DBMonitor", "Agent", "agent.json");
@@ -28,6 +29,7 @@ try
     }
     using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    http.DefaultRequestHeaders.Add("X-DBMonitor-Engines","sqlserver,mysql");
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
     builder.Services.AddWindowsService(service => service.ServiceName = "DBMonitor.Agent");
     if (OperatingSystem.IsWindows())
@@ -36,6 +38,10 @@ try
     builder.Services.AddSingleton(http);
     builder.Services.AddSingleton(new DiagnosticLog(Path.Combine(options.DataDirectory,"logs"),"agent",options.CollectorId,true));
     builder.Services.AddSingleton<SqlCollector>();
+    builder.Services.AddSingleton<IMySqlCredentialStore>(new DpapiMySqlCredentialStore(Path.Combine(options.DataDirectory,"credentials")));
+    builder.Services.AddSingleton<IMySqlQuerySessionFactory,MySqlQuerySessionFactory>();
+    builder.Services.AddSingleton<MySqlCollector>();
+    builder.Services.AddSingleton<IDatabaseCollector,DatabaseCollector>();
     builder.Services.AddSingleton<EnrollmentClient>();
     builder.Services.AddSingleton<AgentRunner>();
     if (args.Contains("--once") || args.Contains("--self-test"))

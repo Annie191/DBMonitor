@@ -4,10 +4,10 @@ using DBMonitor.Contracts;
 
 namespace DBMonitor.Agent;
 
-public sealed class AgentRunner(AgentOptions options, HttpClient http, SqlCollector collector, ILogger<AgentRunner> logger, DiagnosticLog log, EnrollmentClient enrollment)
+public sealed class AgentRunner(AgentOptions options, HttpClient http, IDatabaseCollector collector, ILogger<AgentRunner> logger, DiagnosticLog log, EnrollmentClient enrollment)
 {
     private volatile AgentAssignment? assignment;
-    public List<SqlTarget> DatabaseLogTargets(){var current=assignment;return options.ManagedConfiguration&&current is {Enabled:true,DatabaseLogVersion:1}&&current.License?.Allowed!=false&&!(current.License?.ValidUntil is {} until&&DateTimeOffset.UtcNow>=until)?current.Targets.Where(t=>t.Kind=="instance").ToList():[];}
+    public List<SqlTarget> DatabaseLogTargets(){var current=assignment;return options.ManagedConfiguration&&current is {Enabled:true,DatabaseLogVersion:1}&&current.License?.Allowed!=false&&!(current.License?.ValidUntil is {} until&&DateTimeOffset.UtcNow>=until)?current.Targets.Where(t=>t.Kind=="instance"&&t.DatabaseType=="sqlserver").ToList():[];}
     public SamplingIntervals Sampling => SamplingIntervals.FromLegacyInterval(assignment?.IntervalSeconds??options.IntervalSeconds);
     public bool Layered => !options.ManagedConfiguration||assignment?.SamplingVersion==1;
     public int IntervalSeconds => Layered?Sampling.PerformanceSeconds:assignment?.IntervalSeconds??options.IntervalSeconds;
@@ -28,7 +28,22 @@ public sealed class AgentRunner(AgentOptions options, HttpClient http, SqlCollec
             if(!response.IsSuccessStatusCode){log.Emit("config_fetch_failed","warning",fields:[("httpStatus",(int)response.StatusCode)]);return;}
             await response.Content.LoadIntoBufferAsync(32768,fetchBudget.Token);
             var next=JsonSerializer.Deserialize<AgentAssignment>(await response.Content.ReadAsStringAsync(fetchBudget.Token),Wire.Json)!;Validate(next);
-            if(assignment?.Revision!=next.Revision||assignment?.License!=next.License||assignment?.SamplingVersion!=next.SamplingVersion||assignment?.DatabaseLogVersion!=next.DatabaseLogVersion){await File.WriteAllTextAsync(path+".tmp",JsonSerializer.Serialize(next,Wire.Json),cancellation);File.Move(path+".tmp",path,true);assignment=next;log.Emit("config_applied",fields:[("revision",next.Revision),("count",next.Targets.Count),("mode",Layered?"layered":"legacy_complete")]);}
+            var current=assignment;
+            // Capability filtering can change targets without a fleet revision change.
+            var changed=current is null
+                ||current.Revision!=next.Revision
+                ||current.Enabled!=next.Enabled
+                ||current.IntervalSeconds!=next.IntervalSeconds
+                ||current.License!=next.License
+                ||current.SamplingVersion!=next.SamplingVersion
+                ||current.DatabaseLogVersion!=next.DatabaseLogVersion
+                ||!current.Targets.SequenceEqual(next.Targets);
+            if(changed){
+                await File.WriteAllTextAsync(path+".tmp",JsonSerializer.Serialize(next,Wire.Json),cancellation);
+                File.Move(path+".tmp",path,true);
+                assignment=next;
+                log.Emit("config_applied",fields:[("revision",next.Revision),("count",next.Targets.Count),("mode",Layered?"layered":"legacy_complete")]);
+            }
         }
         catch(Exception e) when(!cancellation.IsCancellationRequested){log.Emit("config_fetch_failed","warning",fields:[("errorType",e.GetType().Name)]);}
     }

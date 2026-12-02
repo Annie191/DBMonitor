@@ -73,6 +73,71 @@ foreach(var samplingVersion in new[]{0,1})
 }
 Console.WriteLine($"{checks} total agent checks passed with compatibility.");
 
+async Task<(AgentRunner Runner,AgentAssignment Cached,RecordingCollector Collector,AssignmentReceiver Receiver,bool CacheUnchanged)> SyncCached(string name,AgentAssignment cached,AgentAssignment next)
+{
+    var dir=Path.Combine(root,"assignment-"+name);Directory.CreateDirectory(dir);
+    var path=Path.Combine(dir,"assignment.json");
+    var original=JsonSerializer.Serialize(cached,new JsonSerializerOptions(Wire.Json){WriteIndented=true});
+    await File.WriteAllTextAsync(path,original);
+    var receiver=new AssignmentReceiver(next);using var http=new HttpClient(receiver);
+    var collector=new RecordingCollector();
+    var options=new AgentOptions{CollectorId="test-agent",ReceiverUrl="https://receiver.test",DataDirectory=dir,ManagedConfiguration=true};
+    var log=new DiagnosticLog(Path.Combine(dir,"logs"),"agent");
+    var runner=new AgentRunner(options,http,collector,NullLogger<AgentRunner>.Instance,log,new EnrollmentClient(options,http,log));
+    if(!await runner.RunOnce(false,CancellationToken.None))throw new Exception("Synthetic assignment cycle failed: "+name);
+    var saved=await File.ReadAllTextAsync(path);
+    return(runner,JsonSerializer.Deserialize<AgentAssignment>(saved,Wire.Json)!,collector,receiver,saved==original);
+}
+var sqlTarget=new SqlTarget{Id="sql",Host="sql.example.test"};
+var mysqlTarget=new SqlTarget{Id="mysql",Host="mysql.example.test",Port=3306,Database="information_schema",DatabaseType="mysql",CredentialRef="mysql-monitor"};
+var mixedAssignment=new AgentAssignment(10,true,60,[sqlTarget,mysqlTarget],SamplingVersion:1,DatabaseLogVersion:1);
+var filtered=await SyncCached("capability-filter",mixedAssignment,mixedAssignment with{Targets=[sqlTarget]});
+Check("same-revision capability filtering replaces cached MySQL targets",filtered.Cached.Revision==10&&filtered.Cached.Targets.SequenceEqual(new[]{sqlTarget}));
+Check("filtered MySQL target is never collected",filtered.Collector.Collected.SequenceEqual(new[]{sqlTarget}));
+Check("filtered MySQL target is absent from uploaded batches",filtered.Receiver.Sent.Single().Targets.Select(t=>t.Id).SequenceEqual(new[]{"sql"}));
+var expanded=await SyncCached("capability-expand",mixedAssignment with{Targets=[sqlTarget]},mixedAssignment);
+Check("same-revision capability expansion adds MySQL to cache and collection",expanded.Cached.Targets.SequenceEqual(mixedAssignment.Targets)&&expanded.Collector.Collected.Contains(mysqlTarget));
+var disabled=await SyncCached("disabled",mixedAssignment,mixedAssignment with{Enabled=false});
+Check("same-revision disabled assignment updates cache and stops collection",!disabled.Cached.Enabled&&disabled.Collector.Collected.Count==0&&disabled.Receiver.Sent.Count==0&&disabled.Runner.DatabaseLogTargets().Count==0);
+var interval=await SyncCached("interval",mixedAssignment,mixedAssignment with{IntervalSeconds=120});
+Check("same-revision interval change updates cache and active sampling",interval.Cached.IntervalSeconds==120&&interval.Runner.Sampling.StateSeconds==120&&interval.Collector.Sampling.All(s=>s.StateSeconds==120));
+var rotated=mysqlTarget with{CredentialRef="mysql-monitor-rotated"};
+var credential=await SyncCached("credential-reference",mixedAssignment,mixedAssignment with{Targets=[sqlTarget,rotated]});
+Check("same-revision credential reference is applied to collection",credential.Cached.Targets[1]==rotated&&credential.Collector.Collected.Contains(rotated)&&!credential.Collector.Collected.Contains(mysqlTarget));
+var changedEndpoint=sqlTarget with{Host="new-sql.example.test",Port=1444};
+var endpoint=await SyncCached("endpoint",mixedAssignment,mixedAssignment with{Targets=[changedEndpoint,mysqlTarget]});
+Check("same-revision endpoint change reaches collector and log assignments",endpoint.Cached.Targets[0]==changedEndpoint&&endpoint.Collector.Collected.Contains(changedEndpoint)&&endpoint.Runner.DatabaseLogTargets().Single()==changedEndpoint);
+var equivalent=await SyncCached("equivalent",mixedAssignment,mixedAssignment with{Targets=[sqlTarget with{},mysqlTarget with{}]});
+Check("equivalent deserialized target values do not rewrite cache",equivalent.CacheUnchanged&&equivalent.Collector.Collected.Count==2);
+Console.WriteLine($"{checks} total agent checks passed with assignment synchronization.");
+
+sealed class RecordingCollector : IDatabaseCollector
+{
+    public string DatabaseType=>"test";
+    public List<SqlTarget> Collected {get;}=[];
+    public List<SamplingIntervals> Sampling {get;}=[];
+    public void RetainTargets(IEnumerable<SqlTarget> targets) { }
+    public Task<TargetSnapshot> Collect(SqlTarget target,CancellationToken cancellation,SamplingIntervals? sampling=null,bool layered=true)
+    {
+        cancellation.ThrowIfCancellationRequested();Collected.Add(target);Sampling.Add(sampling??new());
+        return Task.FromResult(new TargetSnapshot(target.Id,$"{target.Host}:{target.Port}",target.Kind,true,DateTimeOffset.UtcNow,1,null,[],Sampling:sampling,DatabaseType:target.DatabaseType));
+    }
+}
+sealed class AssignmentReceiver(AgentAssignment assignment) : HttpMessageHandler
+{
+    public List<SampleBatch> Sent {get;}=[];
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellation)
+    {
+        object body=Array.Empty<Guid>();var path=request.RequestUri!.AbsolutePath;
+        if(path.EndsWith("/config"))body=assignment;
+        else if(path.EndsWith("/batches")){
+            var batch=JsonSerializer.Deserialize<SampleBatch>(await request.Content!.ReadAsStringAsync(cancellation),Wire.Json)!;
+            Sent.Add(batch);body=new BatchAcknowledgment(true,batch.BatchId,false,batch.Mode);
+        }
+        return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(body,Wire.Json))};
+    }
+}
+
 sealed class LicenseReceiver(AgentAssignment assignment):HttpMessageHandler
 {
     public int Batches,Heartbeats;

@@ -1,0 +1,94 @@
+"""Browser-only activity/permission regressions; backend responses are fixtures.
+
+No database or monitoring configuration changes. Requires the localhost demo.
+Real database fault verification lives in check_mysql_replication_live.py.
+"""
+import copy
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / '.local/mysql-demo'
+checks = []
+
+
+def check(name, valid):
+    if not valid:
+        raise AssertionError(name)
+    checks.append(name)
+    print('PASS ' + name, flush=True)
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', headless=True)
+    context = browser.new_context(ignore_https_errors=True, viewport={'width': 1440, 'height': 1000})
+    page = context.new_page()
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.goto('https://localhost:8443/')
+    secret = json.loads((RUNTIME / 'secrets.json').read_text(encoding='utf-8-sig'))
+    page.locator('#username').fill('demo')
+    page.locator('#password').fill(secret['portalPassword'])
+    page.locator('#loginSubmit').click()
+    page.locator('#appView:not(.hidden)').wait_for()
+    page.wait_for_function('() => state.data?.batch?.targets?.some(t=>t.id === "mysql-replica")')
+    fixture = copy.deepcopy(context.request.get('https://localhost:8443/api/alerts/overview').json())
+    thread = {'id': '11111111-1111-1111-1111-111111111111', 'target_id': 'mysql-replica', 'title': 'MySQL 复制线程异常', 'rule_id': 'mysql_replication', 'severity': 'critical', 'triggered_at': '2026-12-02T00:00:00Z'}
+    lag = {'id': '22222222-2222-2222-2222-222222222222', 'target_id': 'mysql-replica', 'title': 'MySQL 复制延迟偏高', 'rule_id': 'mysql_replication_lag', 'severity': 'warning', 'triggered_at': '2026-12-02T00:00:00Z'}
+    fixture['activeChecks'] = [thread, lag]
+    fixture['attention'] = [{**thread, 'active_count': 2, 'active_since': '2026-12-02T00:00:00Z'}]
+    page.route('**/api/alerts/overview', lambda route: route.fulfill(json=fixture))
+    for engine in ['all', 'mysql']:
+        page.locator('#engineFilter').select_option(engine)
+        page.locator('#refresh').click()
+        page.wait_for_function('() => issues().some(p=>p.incidentId === "22222222-2222-2222-2222-222222222222")')
+        text = page.locator('[data-attention-row="mysql-replica"]').inner_text()
+        check(engine + ' homepage preserves both server replication incidents', 'MySQL 复制线程异常' in text and 'MySQL 复制延迟偏高' in text)
+    page.locator('[data-attention-alert="mysql-replica"]').click()
+    check('MySQL alert navigation preserves engine instead of forcing SQL Server', page.locator('#engineFilter').input_value() == 'mysql')
+    page.locator('#sectionTabs [data-page="alerts"]').click()
+    page.wait_for_function('() => state.page === "alerts"')
+    page.locator('#refresh').click()
+    page.locator('[data-check-rule="mysql_replication_lag"]').wait_for()
+    check('current checks show both server incidents', page.locator('[data-check-rule="mysql_replication_lag"]').count() == 1 and page.locator('[data-check-rule="mysql_replication"]').count() == 1)
+    check('current check rows retain server incident identifiers', page.locator('[data-check-rule="mysql_replication_lag"]').get_attribute('data-check-incident') == lag['id'])
+    # Server activity persists through a healthy current sample, awaiting recovery.
+    proof = page.evaluate('''() => {
+        const target=state.data.batch.targets.find(t=>t.id==='mysql-replica');
+        const saved=structuredClone(target);
+        try {
+            target.connected=true; target.observedAt=new Date().toISOString();
+            const query=target.queries.find(q=>q.name==='mysql_replication');
+            query.status='ok'; query.observedAt=target.observedAt;
+            query.rows=[{Replica_IO_Running:'Yes',Replica_SQL_Running:'Yes',Seconds_Behind_Source:0,Last_IO_Errno:0,Last_SQL_Errno:0}];
+            return {status:MySqlUI.status(target)[1], active:issues().filter(p=>p.incidentId).map(p=>p.ruleId)};
+        } finally {Object.assign(target,saved);}
+    }''')
+    check('healthy current lag does not hide still-active server incident', proof['status'] == 'ok' and 'mysql_replication_lag' in proof['active'])
+    denied = page.evaluate('''() => {
+        const saved=state.targetPermissions['mysql-replica'];
+        try {
+            state.targetPermissions['mysql-replica']=saved.filter(p=>p!=='alerts.read');
+            return issues().filter(p=>p.targetId==='mysql-replica'&&p.incidentId).length;
+        } finally {state.targetPermissions['mysql-replica']=saved;}
+    }''')
+    check('target permission revocation hides cached server incidents', denied == 0)
+    fixture['activeChecks'] = [lag]
+    fixture['attention'] = [{**lag, 'active_count': 1, 'active_since': '2026-12-02T00:00:00Z'}]
+    page.locator('#refresh').click()
+    page.wait_for_function('() => !issues().some(p=>p.incidentId === "11111111-1111-1111-1111-111111111111")')
+    check('resolved thread does not hide independent active lag', page.locator('[data-check-rule="mysql_replication_lag"]').count() == 1)
+    fixture['activeChecks'] = []
+    fixture['attention'] = []
+    page.locator('#refresh').click()
+    page.wait_for_function('() => !issues().some(p=>p.incidentId)')
+    check('server recovery removes activity from current checks', page.locator('[data-check-incident]:not([data-check-incident=""])').count() == 0)
+    del fixture['activeChecks']
+    page.locator('#refresh').click()
+    page.wait_for_function('() => AttentionUI.checkNotice().includes("暂未提供完整活动告警清单")')
+    check('older server without activity list has explicit coverage notice', '暂未提供完整活动告警清单' in page.locator('#content').inner_text())
+    check('no browser JavaScript errors', not errors)
+    browser.close()
+
+print(f'{len(checks)} active-check browser fixture checks passed')
