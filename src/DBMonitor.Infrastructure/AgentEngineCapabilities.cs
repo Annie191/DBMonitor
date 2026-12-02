@@ -1,9 +1,11 @@
 using System.Text.Json;
+using DBMonitor.Contracts;
 using Microsoft.Data.Sqlite;
 
 namespace DBMonitor.Infrastructure;
 
 public sealed record AgentEngineCapability(string CollectorId, DateTimeOffset ObservedAt, string[] Engines);
+public sealed record AgentIngestionPolicy(AgentAssignment Assignment, string[] Engines);
 
 public sealed partial class ControlStore
 {
@@ -57,6 +59,21 @@ public sealed partial class ControlStore
         return Rows(db, null, "SELECT collector_id,observed_at,engines FROM collector_engines").Select(row =>
             new AgentEngineCapability((string)row["collector_id"]!, DateTimeOffset.Parse((string)row["observed_at"]!),
                 JsonSerializer.Deserialize<string[]>((string)row["engines"]!)!)).ToList();
+    }
+
+    public AgentIngestionPolicy IngestionPolicy(string collector)
+    {
+        using var db = Open();
+        using var tx = db.BeginTransaction(deferred: true);
+        var configuration = Read(db, tx);
+        var row = Rows(db, tx, "SELECT engines FROM collector_engines WHERE collector_id=$id", ("$id", collector)).FirstOrDefault();
+        // An Agent with no stored declaration retains the legacy SQL Server
+        // contract. Batch headers cannot override the last authenticated report.
+        var engines = row is null ? ["sqlserver"] : JsonSerializer.Deserialize<string[]>((string)row["engines"]!)!;
+        tx.Commit();
+        // Keep the binding scope separate from engine eligibility so an obsolete
+        // MySQL target cannot prevent healthy SQL Server data being accepted.
+        return new(CreateAssignment(configuration, collector, ["sqlserver", "mysql"]), engines);
     }
 
     static void ValidateMySqlCollectors(SqliteConnection db, SqliteTransaction tx, ManagedTarget target)

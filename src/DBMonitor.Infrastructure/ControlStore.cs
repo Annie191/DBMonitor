@@ -115,8 +115,10 @@ public sealed partial class ControlStore
     public AgentAssignment Assignment(string id,bool includeMySql=true)
         =>Assignment(id,includeMySql?["sqlserver","mysql"]:["sqlserver"]);
     public AgentAssignment Assignment(string id,IReadOnlyCollection<string> engines)
+        =>CreateAssignment(Read(),id,engines);
+    AgentAssignment CreateAssignment(FleetDocument doc,string id,IReadOnlyCollection<string> engines)
     {
-        var doc=Read();var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)&&engines.Contains(t.DatabaseType)).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
+        var collector=doc.Collectors.Single(c=>c.Id==id);var license=Licensing?.Status(doc.Targets.Count(t=>t.Enabled&&t.Kind=="instance"));return new(doc.Revision,collector.Enabled,collector.IntervalSeconds,collector.Enabled?doc.Targets.Where(t=>t.Enabled&&t.Collectors.Contains(id)&&engines.Contains(t.DatabaseType)).Select(t=>t.Sql()).ToList():[],license is null?null:new(license.State,license.Allowed,license.Reason,license.ExpiresAtUtc,license.Version),SamplingVersion:1,DatabaseLogVersion:1);
     }
     public void Heartbeat(string collector,AgentHeartbeat heartbeat)
     {
