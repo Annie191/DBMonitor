@@ -264,3 +264,15 @@ check_mysql_active_checks.py 11项、check_mysql_portal_polish.py 34项回归通
 check_mysql_active_checks.py由11项增至20项，新增首页缺少activeChecks、两页提示一致、无错误空告警确认、警告样式、旧代表记录保留、异常摘要类型、过期、完整空清单及读取失败检查。连同UNKNOWN浏览器21项与Portal浏览器34项，共75项全部通过，退出码0；attention-ui.js语法检查通过。三份浏览器脚本均加载工作区portal.js/mysql-ui.js/attention-ui.js，覆盖本轮源代码，未依赖运行Demo的旧静态文件。日志.local/alert-coverage-check_*.log，修复前记录.local/alert-coverage-before.log。
 
 本次是浏览器响应夹具回归，没有启动真正的旧版Server、修改服务端数据、部署/重启Demo或执行MySQL故障；更新Portal静态资源后生效。未修改告警规则、服务端协议、存储或正式发行版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 19. 2026-12-03：activeChecks限定MySQL复制规则
+
+先调整OverviewChecks混合告警夹具，修复前实际失败于“active checks exclude unrelated SQL Server and MySQL rules”。原查询未按规则过滤，会把大量无关活动记录传输给只消费两条复制规则的前端。
+
+将activeChecks独立查询改为显式rule_id IN ('mysql_replication','mysql_replication_lag')，同时保留resolved_at IS NULL、原目标权限过滤、排序及最小返回字段。没有增加分页、数量上限或最近一个月截断，全部未恢复的匹配复制告警继续返回。原attention、counts、targets及告警中心Search查询未收窄；其他数据库/规则的摘要和告警历史继续按原范围工作。
+
+OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一MySQL目标的query告警与已恢复延迟记录，验证只返回两条复制规则；保留73条未恢复MySQL复制记录，包含45天前记录和第70个批量目标，证明没有50行/近期截断。目标范围及空权限范围仍有效，通用摘要保留其他规则，同一MySQL目标的总活动计数仍含query告警。
+
+本次实际运行OverviewChecks 19项、MySqlChecks 69项、AlertChecks 40项、AccessChecks 25项，共153项通过，退出码0；Portal隔离Release构建零警告、零错误。输出.local/active-checks-scope-artifacts，结果.local/active-checks-scope-results.json，修改前记录.local/active-checks-scope-before.log。
+
+本次使用合成告警和临时SQLite，没有部署/重启本机Demo或重新执行浏览器、真实MySQL故障及性能压测；更新Portal后生效。保持返回字段形状、权限边界、存储结构与正式版本，明确activeChecks内容收敛为MySQL复制规则；代码同步用户Fork的demo/mysql-adapter分支。
