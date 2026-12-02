@@ -33,6 +33,8 @@ Receiver在已认证的配置请求、心跳及登记/审批状态请求中保�
 
 ACK表示本批已处理：原BatchId不变，只确认持久化后的合格子集；能力过滤会产生target_engine_filtered诊断。全部目标均被过滤时保存不含目标数据的空回执并ACK，让旧Spool可清理；不把该空批当成客户端可提交的合法live空批。重试返回Duplicate ACK，后续能力恢复也不重新导入同一BatchId中已丢弃的数据；新能力下的新批次正常接收。空回执不会清除既有SQL Server选源或历史。数据库事件接收另外要求当前sqlserver能力、SQL Server类型且Kind为instance，MySQL和Listener均不得写入SQL Server事件存储。
 
+接收边界的独立HTTP旧Runner回归及整体部署后的912项复测见[Receiver修复验证报告](receiver-ingestion-validation.md)。运行`.local/dotnet/dotnet.exe run --project tests/DBMonitor.ReceiverChecks -c Release`可使用独立控制库/端口复测，不连接真实SQL Server；真实MySQL故障仍使用专用本机脚本。
+
 集合按已知引擎去重并忽略顺序/大小写；等价请求、重复心跳仅更新时间，不递增Revision。未审批登记的能力变动不刷新全局配置，审批本身会递增Revision。首次确认也递增，是为了处理“缓存来自支持MySQL的版本，但Server还没有该Agent能力记录”的迁移情况。能力与Revision同步提交；并发相同声明只使Revision增加一次，许可暂停不阻断这项缓存失效元数据更新，也不会解除许可暂停。
 
 接入管理的Agent列表、实例选择框和审批页展示能力。新选MySQL采集来源时，不支持或未确认的Agent不可选；首选与备用代理都要满足能力要求。切换类型后保留的不兼容勾选会提示并阻止启用保存，服务端在同一配置事务内再次校验；代理审批绑定也不能绕过。能力回退不会自动删除目标、改绑或重写历史，Receiver下次下发会按当前请求声明过滤；已有目标仍可先停用或改用兼容来源。能力与在线状态分别展示，声明支持不代表账户、TLS或连接已经成功。

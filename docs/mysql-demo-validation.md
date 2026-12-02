@@ -298,3 +298,11 @@ OverviewChecks由17项增至19项，混入大量无关SQL Server记录、同一M
 Agent、Receiver、Portal、Demo重新构建并启动；实际提供的24个Portal静态文件与源码一致，部署DLL哈希与故障记录一致。配置、身份、凭据、许可安装密钥、目标绑定及历史保留。全部工具构建、各语言脚本语法检查通过。真实SQL Server域环境、Windows服务和Linux/Docker实机范围仍未验收，没有正式版本发布。
 
 完整模块数量、实机时间戳、合成与真实数据范围及证据路径见[本轮全模块验证报告](full-validation-2026-12-03.md)。本轮日志和备份保存在.local/full-validation-20261203；不再将前述各节“未部署”的历史状态误认为当前状态。
+
+## 22. 2026-12-03：接收侧能力过滤与SQL Server事件边界
+
+补齐托管Receiver接收Batch时的已保存引擎能力校验及数据库事件的SQL Server专属边界，修复提交8c07f69已整体部署。新增41项独立HTTP回归，让真正旧Runner直接访问真实Receiver更新混合缓存、仅上传SQL Server并取得持久化ACK；其余数据库查询使用夹具。已有能力变化递增Revision、审批完整绑定及首页覆盖提示修复重新验证通过。
+
+20套模块702项、8组浏览器/真实故障200项、真实链路10项，共912项最终通过，0项失败；没有将前一轮升级卸载35项重复计入。实际再次停止/恢复SQL线程、制造66秒和81秒延迟，验证UNKNOWN保持及两次独立健康采样恢复；最终线程Yes/Yes、延迟0、错误号0、两条告警恢复，配置/身份/凭据/历史保留。
+
+首次实链路测试遇到原check-live与后台Agent共用队列锁，已将一次性探针缓存/Spool隔离并重跑通过，未修改后台Agent队列锁逻辑。构建零警告、零错误；详细复现、ACK过滤语义、部署证据及未验收边界见[Receiver修复验证报告](receiver-ingestion-validation.md)，日志与备份在.local/receiver-boundary-fix。无协议字段、存储结构或正式版本变化。
