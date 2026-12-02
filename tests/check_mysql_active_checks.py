@@ -1,6 +1,7 @@
 """Browser-only activity/permission regressions; backend responses are fixtures.
 
 No database or monitoring configuration changes. Requires the localhost demo.
+The two MySQL/check scripts are loaded from the workspace without deployment.
 Real database fault verification lives in check_mysql_replication_live.py.
 """
 import copy
@@ -24,6 +25,9 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', headless=True)
     context = browser.new_context(ignore_https_errors=True, viewport={'width': 1440, 'height': 1000})
     page = context.new_page()
+    for name in ['portal.js', 'mysql-ui.js']:
+        source = (ROOT / 'src/DBMonitor.Portal/wwwroot' / name).read_text(encoding='utf-8')
+        page.route('**/' + name, lambda route, request, content=source: route.fulfill(body=content, content_type='application/javascript'))
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto('https://localhost:8443/')

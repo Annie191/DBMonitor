@@ -242,3 +242,15 @@ Overview补充按alerts.read范围过滤的activeChecks，返回全部未恢复�
 本次实际运行EngineCapabilityChecks 40项、EnrollmentChecks 40项、FleetChecks 22项、LicenseChecks 39项、LegacyRollbackChecks 28项，共169项通过，退出码均为0；Portal隔离Release构建零警告、零错误。输出.local/approval-bindings-artifacts，结果汇总.local/approval-bindings-results.json，修复前失败日志.local/approval-bindings-before.log。测试使用合成控制库及原有旧Runner回归，不访问真实数据库或新增实际运行环境账号。
 
 本次没有部署或重启本机Demo，也没有重新执行浏览器、MySQL故障或正式安装包验收；更新Portal及其Infrastructure程序集后生效。未修改Agent/Receiver协议、数据库结构、权限定义、既有历史或正式版本，代码同步用户Fork的demo/mysql-adapter分支。
+
+## 17. 2026-12-03：复制UNKNOWN进入明确的观测问题列表
+
+核对后确认，原代码的通用health分支已能把部分NULL延迟分类为unknown并加入列表，但使用“复制延迟未知”等通用条目与采集链路说明，不具备统一的观测问题类别；缺少复制查询且其他查询成功时，还可能被分类为正常。新增浏览器回归在修复前实际失败于“all NULL delay appears as incomplete observation”，没有把原有部分UNKNOWN已经进入列表的行为误写为完全缺失。
+
+MySqlUI新增currentIssue统一三态映射：BAD沿用mysql_replication线程故障问题，UNKNOWN生成独立的mysql_replication_observation检查项和“复制观测不完整”说明，OK不进入问题列表。portal.js使用该映射；缺失/不可用复制查询不再因queryOk前置条件而被跳过。UNKNOWN条目没有告警规则ID或incident身份，不新增写请求；已有未恢复告警继续单独展示。断连、过期及链路失败保持原分类。灰色标记和顶部说明明确区分未知、故障和时效问题。
+
+新增check_mysql_unknown_checks.py，21项通过：全部/MySQL范围的首页与当前检查、NULL延迟、缺失线程/复制查询、权限失败查询、BAD/UNKNOWN优先级、健康及独立实例、过期、已有延迟告警并存、灰色样式、手机宽度、无写请求和无JavaScript错误。截图mysql-unknown-current-desktop.png和mysql-unknown-current-mobile.png保存在.local/mysql-demo，已实际查看。延迟NULL与并存告警均为浏览器内存夹具，不是本轮真实数据库故障。
+
+check_mysql_active_checks.py 11项、check_mysql_portal_polish.py 34项回归通过；两份脚本改为在测试浏览器中加载工作区portal.js/mysql-ui.js，不依赖运行Demo是否已部署这些静态文件。MySqlChecks 69项与AlertChecks 40项通过，包含线程健康+NULL延迟保持线程规则false、延迟规则null，以及UNKNOWN不会触发或恢复延迟incident的后端回归。本次共175项，退出码均为0；两个修改JavaScript语法检查通过。
+
+本次未部署/重启Demo、修改服务端告警逻辑或规则、执行真实复制故障。更新Portal静态资源后生效。C#隔离输出.local/mysql-unknown-artifacts，结果.local/mysql-unknown-results.json；浏览器日志.local/mysql-unknown-check_*.log及修复前记录.local/mysql-unknown-before.log。未改变协议、存储、权限或正式发行版本；代码同步用户Fork的demo/mysql-adapter分支。
