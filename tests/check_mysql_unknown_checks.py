@@ -29,7 +29,7 @@ with sync_playwright() as p:
     page.on('pageerror', lambda error: errors.append(str(error)))
     stylesheet = (ROOT / 'src/DBMonitor.Portal/wwwroot/portal.css').read_text(encoding='utf-8')
     page.route('**/portal.css', lambda route: route.fulfill(body=stylesheet, content_type='text/css'))
-    for name in ['portal.js', 'mysql-ui.js']:
+    for name in ['portal.js', 'mysql-ui.js', 'attention-ui.js']:
         source = (ROOT / 'src/DBMonitor.Portal/wwwroot' / name).read_text(encoding='utf-8')
 
         def serve(route, request, content=source, filename=name):
@@ -117,7 +117,7 @@ with sync_playwright() as p:
     page.set_viewport_size({'width': 390, 'height': 844})
     page.screenshot(path=str(RUNTIME / 'mysql-unknown-current-mobile.png'), full_page=True)
     check('mobile UNKNOWN checks do not overflow page width', page.evaluate('() => document.documentElement.scrollWidth <= innerWidth + 1'))
-    check('both current workspace scripts were tested', set(scripts) == {'portal.js', 'mysql-ui.js'})
+    check('current workspace check and summary scripts were tested', set(scripts) == {'portal.js', 'mysql-ui.js', 'attention-ui.js'})
     check('observation UI performs no write requests or alert creation', not mutations)
     check('no browser JavaScript errors', not errors)
     browser.close()

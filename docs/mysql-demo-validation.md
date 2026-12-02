@@ -254,3 +254,13 @@ MySqlUI新增currentIssue统一三态映射：BAD沿用mysql_replication线程�
 check_mysql_active_checks.py 11项、check_mysql_portal_polish.py 34项回归通过；两份脚本改为在测试浏览器中加载工作区portal.js/mysql-ui.js，不依赖运行Demo是否已部署这些静态文件。MySqlChecks 69项与AlertChecks 40项通过，包含线程健康+NULL延迟保持线程规则false、延迟规则null，以及UNKNOWN不会触发或恢复延迟incident的后端回归。本次共175项，退出码均为0；两个修改JavaScript语法检查通过。
 
 本次未部署/重启Demo、修改服务端告警逻辑或规则、执行真实复制故障。更新Portal静态资源后生效。C#隔离输出.local/mysql-unknown-artifacts，结果.local/mysql-unknown-results.json；浏览器日志.local/mysql-unknown-check_*.log及修复前记录.local/mysql-unknown-before.log。未改变协议、存储、权限或正式发行版本；代码同步用户Fork的demo/mysql-adapter分支。
+
+## 18. 2026-12-03：首页与当前检查共用告警覆盖状态
+
+先补充“meta.attention存在但meta.activeChecks缺失”的首页回归，修改前实际失败于“homepage detects attention without complete activeChecks”。原checkNotice已提示缺少完整清单，而renderCard仍使用独立的旧判断，并可能在代表摘要为空时确认“没有未恢复告警”。
+
+新增私有coverageStatus，checkNotice和renderCard共用其提示、警告样式和完整性结果。权限、读取失败、加载中、缺少活动清单、缺少摘要、检测/摘要过期和完整状态由一处判断；模型在摘要非数组时安全降级。旧Server已有代表告警保留展示，但明确无法确认完整覆盖；完整性不足或读取异常时，不显示“当前可见对象没有未恢复告警”的确认。活动清单与摘要完整、及时且均为空时，原确认仍可正常出现。
+
+check_mysql_active_checks.py由11项增至20项，新增首页缺少activeChecks、两页提示一致、无错误空告警确认、警告样式、旧代表记录保留、异常摘要类型、过期、完整空清单及读取失败检查。连同UNKNOWN浏览器21项与Portal浏览器34项，共75项全部通过，退出码0；attention-ui.js语法检查通过。三份浏览器脚本均加载工作区portal.js/mysql-ui.js/attention-ui.js，覆盖本轮源代码，未依赖运行Demo的旧静态文件。日志.local/alert-coverage-check_*.log，修复前记录.local/alert-coverage-before.log。
+
+本次是浏览器响应夹具回归，没有启动真正的旧版Server、修改服务端数据、部署/重启Demo或执行MySQL故障；更新Portal静态资源后生效。未修改告警规则、服务端协议、存储或正式发行版本，代码同步用户Fork的demo/mysql-adapter分支。

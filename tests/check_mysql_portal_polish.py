@@ -2,7 +2,7 @@
 
 Requires Start-MySqlDemo.ps1, Playwright and Edge. Replication edge cases use
 in-memory snapshots; they do not stop real replication or create incidents.
-The two MySQL/check scripts are loaded from the workspace without deployment.
+The check and summary scripts are loaded from the workspace without deployment.
 """
 import json
 from pathlib import Path
@@ -26,7 +26,7 @@ with sync_playwright() as p:
         headless=True)
     context = browser.new_context(ignore_https_errors=True, viewport={'width': 1440, 'height': 1000})
     page = context.new_page()
-    for name in ['portal.js', 'mysql-ui.js']:
+    for name in ['portal.js', 'mysql-ui.js', 'attention-ui.js']:
         source = (ROOT / 'src/DBMonitor.Portal/wwwroot' / name).read_text(encoding='utf-8')
         page.route('**/' + name, lambda route, request, content=source: route.fulfill(body=content, content_type='application/javascript'))
     errors = []
